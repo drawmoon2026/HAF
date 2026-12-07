@@ -37,11 +37,6 @@ _SINGLE_SOURCE_CONSTANTS: Final[frozenset[str]] = frozenset({
     "HOTKEY_GIVE",
     "HOTKEY_ATTACK",
 })
-_LEGACY_CV2_IO_ALLOWLIST: Final[frozenset[str]] = frozenset({
-    "biz_center/campaigns/shimen.py",
-    "biz_center/capabilities/buff_and_items.py",
-    "biz_center/observability/snapshots.py",
-})
 _TEMPLATE_PATH_EXEMPT: Final[frozenset[str]] = frozenset({
     "biz_center/perception/template_registry.py",
 })
@@ -219,23 +214,21 @@ def _check_python_code_standards(target: Path, rel: str) -> list[str]:
     rel_lower = rel.lower()
     violations: list[str] = []
     doc_ids = _collect_docstring_node_ids(tree)
-    check_cv2_io = rel_lower not in _LEGACY_CV2_IO_ALLOWLIST
     check_tpl_paths = rel_lower not in _TEMPLATE_PATH_EXEMPT
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ExceptHandler) and node.type is None:
             violations.append(f"L{node.lineno}: 禁止裸 except:，请捕获具体异常类型（如 Exception / OSError）")
         elif (
-            check_cv2_io
-            and isinstance(node, ast.Call)
+            isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and node.func.attr in ("imread", "imwrite")
             and isinstance(node.func.value, ast.Name)
             and node.func.value.id == "cv2"
         ):
             violations.append(
-                f"L{node.lineno}: 禁止新增 cv2.{node.func.attr}()（Windows 中文路径失效），"
-                "请改用 np.fromfile+cv2.imdecode / cv2.imencode+.tofile()"
+                f"L{node.lineno}: 禁止使用 cv2.{node.func.attr}()（Windows 中文路径失效），"
+                "请改用 biz_center.image_io.read_image_bgr / write_image_bgr"
             )
         elif (
             check_tpl_paths

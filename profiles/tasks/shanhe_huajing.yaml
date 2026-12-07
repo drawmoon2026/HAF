@@ -1,0 +1,386 @@
+task_id: shanhe_huajing
+name: 山河画境
+description: |
+  山河画境副本挑战 — 通过画中界10个区域，每个区域包含战斗+路径选择。
+  入口: 长安城 NPC 女娲精魄 → 选择山河画境 → 单人挑战
+
+  结构:
+    画中界·壹 ~ 画中界·拾（共10层）
+    每层: 遭遇战斗 → 选择方向（左/右/前） → 进入下一层
+    通关军功薄: 100分起，战斗表现影响分数
+
+  学习来源: 2个抖音视频（20min + 14min），视频1为莫不是相遇(62927650662)，
+           视频2为肥羊儿肥(573880968) — 周瑜流派打法
+
+# ============================================================
+# 任务流程
+# ============================================================
+steps:
+  # === 入口阶段: 从长安城进入山河画境 ===
+
+  # ---- Step 1: 导航到女娲精魄 NPC ----
+  # 女娲精魄在长安城 [153, 203] 附近（御林军旁边的台阶处）
+  # 使用大地图点击移动到目标位置附近
+  - id: s01_read_coords
+    name: 识别当前坐标
+    action: mhxy_read_coords
+    params:
+      save_to: current_coords
+    on_failure: retry
+    max_retry: 3
+    timeout_seconds: 10
+
+  - id: s02_navigate
+    name: 导航到女娲精魄附近
+    action: mhxy_map_click_target
+    params:
+      target_scene: 长安城
+      target_x: 153
+      target_y: 203
+    on_failure: retry
+    max_retry: 2
+    timeout_seconds: 15
+
+  - id: s03_wait_arrive
+    name: 等待到达NPC附近
+    action: mhxy_wait_arrive
+    params:
+      target_x: 153
+      target_y: 203
+      tolerance: 5
+      timeout_seconds: 30
+    on_failure: retry
+    max_retry: 2
+
+  # ---- Step 4: 点击女娲精魄 NPC ----
+  # F9屏蔽玩家 → 点击NPC → 弹出对话框
+  - id: s04_click_npc
+    name: 点击女娲精魄NPC
+    action: mhxy_click_npc
+    params:
+      npc_name: 女娲精魄
+      max_wait_seconds: 15
+    on_failure: retry
+    max_retry: 3
+    timeout_seconds: 20
+
+  # ---- Step 5: NPC 对话 — 选择进入山河画境 ----
+  # 对话框选项:
+  #   "我要前往山河画境·表（组队挑战）"
+  #   "我想看看别人山河画境·里（单人挑战）"
+  #   "我想看看别人的记录"
+  #   "我想了解一些其他..."
+  - id: s05_dialog_enter
+    name: 选择进入山河画境
+    action: shanhe_select_dialog_option
+    params:
+      # 选择包含关键词的对话选项
+      target_keyword: "山河画境·里"
+      fallback_keyword: "山河画境"
+    ai_assisted: true
+    on_failure: retry
+    max_retry: 3
+    timeout_seconds: 15
+
+  # ---- Step 6: 山河画境面板 — 选择难度 ----
+  # 面板内容:
+  #   即将挑战: 进阶XX（下拉框，1-40）
+  #   敌方抗性: +XXX%
+  #   敌方伤害结果: +XXX%
+  #   获得奖励: +XXX%
+  #   [ ] 开启闯锻模式?
+  #   [ ] 开启军略模式?
+  #   [准备好了]
+  - id: s06_select_difficulty
+    name: 选择进阶难度
+    action: shanhe_select_difficulty
+    params:
+      target_difficulty: 26        # 默认进阶26，可运行时覆盖
+      enable_chuanduan: true       # 闯锻模式
+      enable_junlue: true          # 军略模式
+    requires_confirmation: true
+    confirmation_reason: "确认山河画境难度和模式设置"
+    on_failure: retry
+    max_retry: 2
+    timeout_seconds: 20
+
+  # ---- Step 7: 点击"准备好了"进入 ----
+  - id: s07_confirm_enter
+    name: 点击准备好了
+    action: shanhe_click_ready
+    params:
+      button_text: "准备好了"
+    on_failure: retry
+    max_retry: 2
+    timeout_seconds: 10
+
+  # ---- Step 8: 等待进入画中界 ----
+  # 场景从长安城切换到画中界，坐标变为 "画中界 [20, 28]"
+  - id: s08_wait_enter
+    name: 等待进入画中界
+    action: shanhe_wait_scene_enter
+    params:
+      expected_scene: "画中界"
+      timeout_seconds: 15
+    on_failure: escalate
+    max_retry: 1
+    timeout_seconds: 20
+
+  # ---- Step 9: 画中界初始化 — 检查出战配置 ----
+  # 进入后自动弹出: 试炼能力 / 出战配置 / 其文线索 标签页
+  # 可切换出战方案 1/2/3
+  # 场景中有 女娲精魄(引导NPC) 和 超级巫医(治疗/驯养)
+  - id: s09_check_formation
+    name: 检查出战配置
+    action: shanhe_check_formation
+    params:
+      preferred_scheme: 1          # 默认使用方案1
+      close_panel_after: true
+    requires_confirmation: false
+    on_failure: skip
+    timeout_seconds: 15
+
+  # --- 主循环: 画中界·壹 到 画中界·拾 ---
+  - id: s10_area_loop
+    name: 画中界区域循环
+    action: shanhe_area_loop
+    params:
+      total_areas: 10
+      area_names: ["壹","贰","叁","肆","伍","陆","柒","捌","玖","拾"]
+    on_failure: abort
+    sub_steps:
+      - id: s10a_detect_scene
+        name: 检测当前场景状态
+        action: detect_scene_state
+        description: |
+          读取任务追踪面板判断:
+          - 当前区域编号（画中界·X）
+          - 可选方向提示（左侧/右侧/前方）
+          - 通关军功薄分数
+          - 是否有"继续深入"提示
+
+      - id: s10b_handle_encounter
+        name: 处理遭遇
+        action: handle_encounter
+        description: |
+          场景中可能出现:
+          1. 战斗遭遇 — 自动进入回合制战斗
+          2. 困难战斗提示 — "困难战斗，在山河画境(X,Y)处"
+          3. 方向选择对话框 — "前方可通向XX，是否继续前行？"
+          4. 宝箱/物品拾取
+          5. NPC巡守（精英怪）
+
+      - id: s10c_battle
+        name: 回合制战斗
+        action: auto_battle
+        params:
+          strategy: default  # 见下方 battle_strategy
+        on_failure: retry
+
+      - id: s10d_direction_choice
+        name: 选择前进方向
+        action: select_direction
+        description: |
+          任务追踪面板显示方向信息:
+            "来到了 [区域名]"
+            "左侧可通向 → [方向A]"
+            "前方是 [方向B]"
+            "右侧可通向 → [方向C]"
+            "要往哪里去呢？"
+
+          出现对话框: "前方可通向 XX之源，是否继续前行？"
+          选项: "深入探索" / "我再想想"
+
+          决策规则:
+            - 优先选择"继续深入"
+            - 如果有方向选择，默认前进（前方）
+            - 如遇困难战斗标记，可选择绕行
+
+      - id: s10e_advance
+        name: 进入下一区域
+        action: advance_area
+        description: |
+          点击前进方向或"继续深入吧"
+          等待场景切换动画
+          确认任务追踪更新为新区域
+
+  # --- 结束 ---
+  - id: s99_complete
+    name: 通关完成
+    action: collect_rewards
+    description: |
+      10层全部通关后:
+      - 获得经验/金钱奖励
+      - 通关军功薄最终分数结算
+      - 成就进度更新(画境篇控者、千古风流等)
+    on_failure: skip
+
+# ============================================================
+# 战斗策略
+# ============================================================
+battle_strategy:
+  description: |
+    山河画境为回合制战斗，每场战斗有多个回合。
+    左侧面板显示: 敌情(敌人数量/血量), 军略(策略提示)
+    底部操作栏: 试炼能力 | 决胜 | 急攻 | 借东风 | 蛹光/极光 | 聚金 | 集阵 | 推档 | 熏耕
+
+  # 操作栏按钮（从左到右）
+  action_bar:
+    - name: 试炼能力
+      description: 查看试炼能力详情
+      hotkey: null
+    - name: 决胜
+      description: 主要攻击/决胜技能
+      hotkey: null
+    - name: 急攻
+      description: 快速攻击
+      hotkey: null
+    - name: 借东风
+      description: 辅助技能
+      hotkey: null
+    - name: 蛹光/极光
+      description: 群攻/AOE技能
+      hotkey: null
+    - name: 聚金
+      description: 聚金技能
+      hotkey: null
+    - name: 集阵
+      description: 集阵技能
+      hotkey: null
+    - name: 推档
+      description: 推挡防御
+      hotkey: null
+    - name: 熏耕
+      description: 辅助技能
+      hotkey: null
+
+  # 出战配置（宠物/召唤兽）
+  formation:
+    description: |
+      出战配置面板可切换方案(1/2/3)。
+      视频1中使用4只"山河夜舞"召唤兽(T9级)。
+      视频2为周瑜流派，配合队友"终是人不归"、"漫漫人生路"。
+
+      召唤兽属性显示: 忠诚/总合/战斗力
+      可点击"更换"切换不同召唤兽。
+
+  # 默认战斗流程
+  default_flow:
+    - step: 检查敌人数量和类型
+      read: 左侧敌情面板
+    - step: 选择攻击方式
+      logic: |
+        if 敌人数量 >= 3:
+          使用群攻(蛹光/极光)
+        elif 有BOSS/首领:
+          集中攻击BOSS(决胜)
+        else:
+          普通攻击(急攻)
+    - step: 宠物/召唤兽自动行动
+      logic: 默认跟随主人策略
+    - step: 血量管理
+      logic: |
+        if HP < 50%:
+          使用治疗/回血
+        通过敌情面板监控血量
+
+  # 敌人类型（从视频中观察到的）
+  enemy_types:
+    - name: 山贼·嘀嘀团伙
+      area: 画中界·壹
+      difficulty: normal
+    - name: 山贼·首领
+      area: 画中界·叁~伍
+      difficulty: hard
+      note: 多个强盗+路徒，注意群攻
+    - name: 强盗
+      area: 画中界·叁~伍
+      difficulty: normal
+    - name: 路徒
+      area: 画中界·叁~伍
+      difficulty: easy
+    - name: 隐龟
+      area: 画中界·贰
+      difficulty: normal
+    - name: 超级驱魔
+      area: 画中界·贰
+      difficulty: normal
+      note: 召唤兽治疗师配合
+    - name: 山河画境巡守·精英
+      area: 画中界·拾
+      difficulty: boss
+      note: 最终精英怪，高难度
+
+# ============================================================
+# 场景特征（用于视觉识别）
+# ============================================================
+scene_features:
+  area_themes:
+    - area: 画中界·壹
+      theme: 蓝色石砖地面，入口大殿
+      visual: 蓝灰色调，有石柱和水晶装饰
+    - area: 画中界·贰
+      theme: 骷髅/暗黑风格
+      visual: 深蓝色调，骷髅柱子装饰
+    - area: 画中界·叁~伍
+      theme: 冰晶/水晶
+      visual: 蓝紫色调，大型水晶体
+    - area: 画中界·陆~拾
+      theme: 火焰/熔岩
+      visual: 红色调，岩浆地面，火焰柱
+
+  # 关键UI元素位置（相对游戏客户区 812x663）
+  ui_elements:
+    quest_tracker:
+      description: 任务追踪面板（中上方）
+      contains: 区域名、方向提示、通关军功薄分数
+      importance: critical  # 决策的主要信息来源
+
+    battle_info_left:
+      description: 左侧战斗信息面板
+      contains: 敌情(数量)、军略、域节、总计回合
+      importance: high
+
+    action_bar_bottom:
+      description: 底部操作栏
+      contains: 试炼能力~熏耕 共9个按钮
+      importance: high
+
+    direction_dialog:
+      description: 方向选择对话框（场景中央）
+      contains: "前方可通向XX，是否继续前行？" + 深入探索/我再想想
+      importance: critical
+
+    hp_bar:
+      description: 左侧血条 (X/100 格式)
+      importance: high
+
+# ============================================================
+# 决策逻辑要点
+# ============================================================
+decision_logic:
+  overview: |
+    山河画境的核心决策在于:
+    1. 方向选择 — 影响遇到的敌人和难度
+    2. 战斗策略 — 根据敌人配置选择群攻/单体/辅助
+    3. 资源管理 — HP/MP、物品使用时机
+    4. 阵容配置 — 切换出战方案应对不同敌人
+
+  direction_strategy: |
+    任务追踪面板提示方向选项:
+    - "前方" = 继续前进（默认选择）
+    - "左侧" / "右侧" = 分支路径
+    对话框出现时选择"深入探索"继续前进
+    如果遇到"困难战斗"标记(红色提示)，可选择绕行
+
+  battle_priorities: |
+    1. 先观察敌情面板 — 判断敌人数量和类型
+    2. 群攻优先 — 敌人>=3时使用AOE技能
+    3. 集火BOSS — 有首领/精英时优先击杀
+    4. 保持血量 — HP<50%时治疗
+    5. 关注回合数 — 总计回合数影响军功薄评分
+
+  item_usage: |
+    视频2中途打开道具行囊(背包)使用物品
+    可能需要在战斗间隙补给HP/MP
+    道具行囊位置: 游戏中央弹出面板

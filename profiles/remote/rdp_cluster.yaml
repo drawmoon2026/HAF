@@ -1,0 +1,32 @@
+# HAF 远程电脑（Windows RDP / mstsc）集群配置
+# 注意：密码请通过环境变量设置（如 set RDP_PASS_01=你的密码），不要把明文密码写入配置文件。
+
+cluster_id: rdp-cluster-01
+capture_fps: 20
+focus_settle_ms: 80
+default_rtt_margin_ms: 120
+watchdog_interval_sec: 5.0
+rdp_dir: runs/rdp_profiles
+
+sessions:
+  - session_id: remote-pc-01
+    host: "8.149.233.20"
+    username: "Administrator"
+    password_env: "RDP_PASS_01"
+    remote_width: 1280
+    remote_height: 720
+    window_title_hint: "8.149.233.20"
+    local_layout:
+      x: 0
+      y: 0
+    attach_existing: true
+    auto_reconnect: true
+    max_reconnect_attempts: 5
+    slots:
+      # 单窗口模式：整幅远端桌面作为一个槽位
+      # 多开扩展时可拆成多个 slot，分别指定远端内的 roi: [x, y, w, h]
+      - slot_id: pc01-slot-01
+        agent_id: agent-01
+        task_id: demo_task
+        model_path: models/best.pt
+        roi: [0, 0, 1280, 720]

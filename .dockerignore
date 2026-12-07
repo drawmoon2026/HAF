@@ -1,0 +1,11 @@
+**/.git
+**/__pycache__
+**/.pytest_cache
+archive
+biz_center/data
+biz_center/runs
+biz_center/tests
+rdp_center/runs
+dashboard/knowledge.html
+dashboard/task-progress.css
+dashboard/task-progress.js

@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "forbiddenLegacyFiles": [
+    {
+      "path": "dashboard/task-progress.js",
+      "replacement": "biz_center/dashboard/task-progress.js"
+    },
+    {
+      "path": "dashboard/task-progress.css",
+      "replacement": "biz_center/dashboard/task-progress.css"
+    },
+    {
+      "path": "dashboard/knowledge.html",
+      "replacement": "biz_center/dashboard/knowledge.html"
+    }
+  ],
+  "forbiddenWritePrefixes": [
+    {
+      "prefix": "data/",
+      "reason": "禁止向根目录 data/ 散落写入调试文件；运行时产物必须归口 biz_center/runs/batches/<batch_id>/ 或使用测试 tmp_path"
+    },
+    {
+      "prefix": "scratch/",
+      "reason": "禁止向根目录 scratch/ 散落写入临时文件；一次性排查文件请放在对话外部 scratch 目录"
+    },
+    {
+      "prefix": "work/",
+      "reason": "禁止向根目录 work/ 散落写入临时文件"
+    },
+    {
+      "prefix": "runs/",
+      "reason": "禁止向根目录 runs/ 写入；业务产物归口 biz_center/runs/，操控层归口 rdp_center/runs/"
+    },
+    {
+      "prefix": "biz_center/runs/dialog_snapshots/",
+      "reason": "全局 dialog_snapshots/ 已废弃；快照必须经 biz_center/observability/snapshots.py 写入当前批次 snapshots/"
+    },
+    {
+      "prefix": "biz_center/runs/tracker_snapshots/",
+      "reason": "全局 tracker_snapshots/ 已废弃；快照必须经 biz_center/observability/snapshots.py 写入当前批次 snapshots/"
+    }
+  ],
+  "exemptFilenames": [
+    "DESIGN.md",
+    "INTERACTION_DESIGN.md",
+    "OBSERVABILITY_DESIGN.md",
+    "CODING_STANDARDS.md",
+    "AGENTS.md",
+    "ARCHITECTURE.md",
+    "GAME_RULES.md",
+    "OUTPUT_SPEC.md",
+    "README.md",
+    "SKILL.md"
+  ],
+  "protectedModules": [
+    {
+      "name": "可观测性与输出规范模块",
+      "prefix": "biz_center/observability/",
+      "spec": "biz_center/OBSERVABILITY_DESIGN.md",
+      "requiredSections": ["非目标", "验收"]
+    },
+    {
+      "name": "视觉资产与配置模块",
+      "prefix": "biz_center/config/",
+      "spec": "biz_center/config/DESIGN.md",
+      "requiredSections": ["非目标", "验收"]
+    },
+    {
+      "name": "学习与示教中心",
+      "prefix": "learning_center/",
+      "spec": "learning_center/DESIGN.md",
+      "requiredSections": ["非目标", "输出标准", "验收"]
+    },
+    {
+      "name": "指挥中心前端",
+      "prefix": "biz_center/dashboard/",
+      "spec": "biz_center/dashboard/DESIGN.md",
+      "requiredSections": ["非目标", "验收"]
+    },
+    {
+      "name": "指挥中心接口与调度",
+      "prefix": "biz_center/api/",
+      "spec": "biz_center/dashboard/DESIGN.md",
+      "requiredSections": ["非目标", "验收"]
+    },
+    {
+      "name": "场景 CELL 判定模块",
+      "prefix": "biz_center/scene/",
+      "spec": "biz_center/ARCHITECTURE.md",
+      "requiredSections": ["场景判定和坐标旁路", "验收"]
+    },
+    {
+      "name": "监控感知信息层模块",
+      "prefix": "biz_center/perception/",
+      "spec": "biz_center/INTERACTION_DESIGN.md",
+      "requiredSections": ["非目标", "模块边界", "验收"]
+    },
+    {
+      "name": "决策交互能力层模块",
+      "prefix": "biz_center/capabilities/",
+      "spec": "biz_center/INTERACTION_DESIGN.md",
+      "requiredSections": ["非目标", "模块边界", "验收"]
+    },
+    {
+      "name": "玩法任务编排层模块",
+      "prefix": "biz_center/campaigns/",
+      "spec": "biz_center/INTERACTION_DESIGN.md",
+      "requiredSections": ["非目标", "模块边界", "验收"]
+    },
+    {
+      "name": "操控层底座",
+      "prefix": "rdp_center/",
+      "spec": "rdp_center/ARCHITECTURE.md",
+      "requiredSections": ["架构"]
+    }
+  ]
+}

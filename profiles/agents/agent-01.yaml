@@ -1,0 +1,13 @@
+agent_id: agent-01
+display_name: PC-01
+
+behavior:
+  reaction_speed: 0.85
+  error_rate: 0.02
+  mouse_jitter: 1.2
+  poisson_lambda: 0.45
+
+schedule:
+  active_hours: "09:00-23:00"
+  break_interval_minutes: 90
+  break_duration_minutes: 10

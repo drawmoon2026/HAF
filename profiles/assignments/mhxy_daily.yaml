@@ -1,0 +1,23 @@
+# 梦幻西游 — 日常任务分配方案
+# 使用: POST /api/assignment/mhxy_daily/load
+
+assignments:
+  - task_id: mhxy_navigate
+    agents: [agent-mhxy-01]
+    params:
+      target_scene: "长安城"
+      target_x: 128
+      target_y: 56
+      preferred_method: "fly_item"
+
+  - task_id: mhxy_quest
+    agents: [agent-mhxy-01]
+    params:
+      npc_name: "长安驿站"
+      dialog_action: "accept"
+
+  - task_id: mhxy_battle
+    agents: [agent-mhxy-01]
+    params:
+      mhxy_class: 龙宫
+      strategy_mode: "auto"

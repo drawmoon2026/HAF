@@ -1,0 +1,99 @@
+# 梦幻西游 — 角色移动/导航任务
+# 从当前坐标导航到目标坐标
+#
+# 导航方案（按优先级）:
+#   方案A（首选）: 任务追踪面板点击 → 系统自动寻路（最常用、最可靠）
+#   方案B（地图寻路）: Tab大地图 → 点击目标NPC图标 → 系统自动寻路
+#   方案C（远距离/跨场景）: 飞行符/飞行棋 → 选择目标场景
+#   方案D（近距离）: 打开大地图 → 点击目标坐标位置
+#
+# 使用方式:
+#   在 task params 中传入 target_scene / target_x / target_y / preferred_method
+#   preferred_method: quest_link(默认) / map_npc / fly_item / world_map
+
+task_id: mhxy_navigate
+name: 角色导航
+description: 识别当前坐标，使用指定方式导航到目标坐标
+priority: 1
+max_retry: 3
+timeout_minutes: 5
+
+steps:
+  # ---- Step 1: 识别当前坐标 ----
+  - id: nav_s01
+    name: 截图识别当前坐标
+    action: mhxy_read_coords
+    params:
+      save_to: current_coords     # 存到运行时上下文
+    requires_confirmation: false
+    on_failure: retry
+    max_retry: 3
+    timeout_seconds: 10
+
+  # ---- Step 2: 判断导航方案 ----
+  - id: nav_s02
+    name: 决策导航方案
+    action: mhxy_decide_nav_method
+    params:
+      target_scene: ""            # 运行时由分配方案覆盖
+      target_x: 0
+      target_y: 0
+      # 允许的方案: quest_link(默认) / map_npc / fly_item / world_map / auto_walk
+      preferred_method: "quest_link"
+    ai_assisted: true
+    requires_confirmation: false
+    on_failure: retry
+    max_retry: 2
+
+  # ---- Step 3A: 飞行符方案 — 打开背包使用飞行符 ----
+  - id: nav_s03a
+    name: 打开背包找飞行符
+    action: mhxy_use_fly_item
+    params:
+      item_type: "flying_flag"    # flying_flag = 飞行符, flying_chess = 飞行棋
+    depends_on: [nav_s02]
+    requires_confirmation: false
+    on_failure: escalate
+    max_retry: 2
+    timeout_seconds: 15
+
+  # ---- Step 3B: 大地图方案 — 打开地图点击目标 ----
+  - id: nav_s03b
+    name: 打开大地图点击目标
+    action: mhxy_map_click_target
+    params:
+      target_scene: ""
+      target_x: 0
+      target_y: 0
+    depends_on: [nav_s02]
+    requires_confirmation: false
+    on_failure: escalate
+    max_retry: 2
+    timeout_seconds: 15
+
+  # ---- Step 4: 等待角色移动完成 ----
+  - id: nav_s04
+    name: 等待移动完成
+    action: mhxy_wait_arrive
+    params:
+      target_x: 0
+      target_y: 0
+      tolerance: 3                # 坐标容差（±3格）
+      timeout_seconds: 60
+    requires_confirmation: false
+    on_failure: retry
+    max_retry: 2
+    timeout_seconds: 65
+
+  # ---- Step 5: 到达确认 ----
+  - id: nav_s05
+    name: 确认到达目标位置
+    action: mhxy_read_coords
+    params:
+      save_to: final_coords
+      verify_target_x: 0
+      verify_target_y: 0
+      tolerance: 5
+    requires_confirmation: false
+    on_failure: escalate
+    max_retry: 1

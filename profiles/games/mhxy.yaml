@@ -1,0 +1,274 @@
+# 梦幻西游 PC 端游 — 游戏配置
+# 分辨率建议: 1280x960 或 1024x768（梦幻西游经典分辨率）
+
+game_name: mhxy
+# 窗口标题（登录后变为 "梦幻西游 ONLINE - (区服-角色名[ID])"）
+# 匹配时使用 contains "梦幻西游 ONLINE" 即可
+window_title: "梦幻西游 ONLINE"
+resolution: [812, 663]
+
+# YOLO 模型
+model:
+  path: models/mhxy_best.pt
+  confidence_threshold: 0.50
+  nms_iou: 0.45
+
+# ---- 检测类别 ----
+# 第一组: 坐标 & 导航
+#   coord_current     — 当前坐标文字区域（左上角 "长安城[434, 215]"）
+#   coord_text        — 坐标数字文本区域
+#   minimap_frame     — 小地图面板边框（可拖动，位置不固定，必须先检测再定位）
+#   minimap_player    — 小地图上的玩家标记点
+#   world_map_panel   — Tab 大地图面板（覆盖屏幕中央）
+#   world_map_tabs    — 大地图顶部标签栏（大唐国境/长安城 等）
+#   world_map_npc     — 大地图上的 NPC 图标（可点击触发寻路）
+#   world_map_label   — 大地图上的地点文字标签（芙蓉园/化生寺 等）
+#   btn_map_close     — 大地图关闭按钮（x）
+#   btn_map_zoom      — 大地图缩放按钮（+）
+#   pathfinding_flag  — 寻路中的目标旗帜/路径指示
+#   flying_item       — 背包中的飞行符 / 飞行棋
+#   btn_use_item      — "使用"按钮
+#
+# 第二组: NPC & 任务
+#   npc_marker        — NPC 头顶标记（任务相关 NPC）
+#   npc_name          — NPC 名字文本
+#   quest_icon        — 可接任务图标（头顶感叹号 / 问号）
+#   quest_dialog      — 任务对话框整体
+#   quest_accept_btn  — "接受任务"按钮
+#   quest_confirm_btn — "确认"/"确定"按钮（对话框中）
+#   quest_reject_btn  — "拒绝"/"取消"按钮
+#   quest_tracker     — 任务追踪面板（右侧）
+#   quest_npc_link    — 任务追踪面板中可点击的 NPC 链接（自动寻路）
+#
+# 第三组: 战斗
+#   battle_scene      — 战斗场景整体（判断是否进入战斗）
+#   battle_round_info — 回合信息区域
+#   btn_attack        — 物理攻击按钮
+#   btn_spell         — 施法 / 法术按钮
+#   btn_skill         — 特技按钮
+#   btn_defend        — 防御按钮
+#   btn_item          — 使用物品按钮
+#   btn_escape        — 逃跑按钮
+#   btn_auto_battle   — 自动战斗按钮
+#   spell_panel       — 法术选择面板
+#   spell_icon        — 单个法术图标
+#   skill_panel       — 特技选择面板
+#   skill_icon        — 单个特技图标
+#   target_enemy      — 敌方目标（可点击选择）
+#   target_ally       — 己方目标
+#   hp_bar_self       — 自身血条
+#   mp_bar_self       — 自身蓝条
+#   hp_bar_enemy      — 敌方血条
+#   pet_panel         — 宠物操作面板
+#   btn_pet_attack    — 宠物攻击
+#   btn_pet_skill     — 宠物技能
+#
+# 第四组: 通用 UI
+#   btn_confirm       — 通用确认按钮
+#   btn_cancel        — 通用取消按钮
+#   btn_close         — 关闭（X）按钮
+#   dialog_popup      — 弹出对话框（阻断式）
+#   bag_panel         — 背包面板
+#   system_msg        — 系统消息区域
+#   chat_input        — 聊天输入框
+#   loading_screen    — 加载画面（场景切换中）
+#   hotkey_slot       — F1-F8 快捷技能栏单个格子
+#   avatar_frame      — 角色头像框（右下角）
+#   menu_dream        — 梦字主菜单按钮
+#   channel_tab       — 聊天频道标签（当前/世界/帮派等）
+
+classes:
+  # 导航
+  - coord_current
+  - coord_text
+  - minimap_frame
+  - minimap_player
+  - world_map_panel
+  - world_map_tabs
+  - world_map_npc
+  - world_map_label
+  - btn_map_close
+  - btn_map_zoom
+  - pathfinding_flag
+  - flying_item
+  - btn_use_item
+  # NPC & 任务
+  - npc_marker
+  - npc_name
+  - quest_icon
+  - quest_dialog
+  - quest_accept_btn
+  - quest_confirm_btn
+  - quest_reject_btn
+  - quest_tracker
+  - quest_npc_link
+  # 战斗
+  - battle_scene
+  - battle_round_info
+  - btn_attack
+  - btn_spell
+  - btn_skill
+  - btn_defend
+  - btn_item
+  - btn_escape
+  - btn_auto_battle
+  - spell_panel
+  - spell_icon
+  - skill_panel
+  - skill_icon
+  - target_enemy
+  - target_ally
+  - hp_bar_self
+  - mp_bar_self
+  - hp_bar_enemy
+  - pet_panel
+  - btn_pet_attack
+  - btn_pet_skill
+  # 山河画境
+  - shanhe_panel          # 山河画境主面板（难度选择面板）
+  - shanhe_dropdown       # 进阶难度下拉框
+  - shanhe_diff_grid      # 难度选择网格（1~40数字）
+  - shanhe_checkbox       # 闯锻/军略模式勾选框
+  - shanhe_btn_ready      # "准备好了"按钮
+  - shanhe_formation_tab  # 出战配置标签页
+  - shanhe_scheme_btn     # 切换方案按钮（1/2/3）
+  - shanhe_summon_slot    # 召唤兽位（出战配置中）
+  - shanhe_btn_replace    # "更换"按钮（召唤兽位下方）
+  - shanhe_npc_nvwa       # 女娲精魄 NPC
+  - shanhe_npc_wuyi       # 超级巫医 NPC
+  - shanhe_direction_hint # 方向选择提示（任务追踪面板中）
+  - dialog_option         # NPC对话框中的可点击选项文字
+  # 通用 UI
+  - btn_confirm
+  - btn_cancel
+  - btn_close
+  - dialog_popup
+  - bag_panel
+  - system_msg
+  - chat_input
+  - loading_screen
+  - hotkey_slot
+  - avatar_frame
+  - menu_dream
+  - channel_tab
+
+# 点击偏移修正
+click_offsets:
+  coord_current: [0, 0]
+  npc_marker:    [0, 15]    # NPC 标记在头顶，实际点击身体位置
+  quest_icon:    [0, 20]
+
+# ROI 感兴趣区域（基于 812x663 实际截图校准）
+#
+# 非战斗场景布局:
+#   左上: 时间 亥时(夜) + 场景名 长安城 + 坐标 [401, 274]
+#   左侧: NPC 名字、帮派主管等
+#   中央: 游戏场景（玩家、NPC、建筑）
+#   右下: 角色头像 + F1-F8 快捷技能栏 + 物品图标
+#   底部: 聊天窗口 + 当前频道
+#   右下角: 梦字菜单按钮
+#
+# 战斗场景布局:
+#   左上: 坐标 [x,y] + 场景信息
+#   左侧: 敌情面板（HP 150/150）+ 回合数 + 魂阶
+#   中央: 战场（敌我双方 + 血条 + 编号 1234 + 伤害数字）
+#   右侧: 试炼力 + 战斗指令（决战/御敌/对决/总攻 等）
+#   底部: 世界频道聊天
+#
+roi:
+  coord_area:  [0.0,  0.04, 0.18, 0.12]   # 坐标+场景名（左上 "长安城 [401,274]"）
+  time_area:   [0.0,  0.0,  0.12, 0.05]   # 时间区域（"亥时(夜)"）
+  main_area:   [0.0,  0.08, 1.0,  0.82]   # 主游戏/战场区域
+  hotkey_bar:  [0.55, 0.82, 0.95, 0.92]   # F1-F8 快捷技能栏（右下）
+  avatar:      [0.78, 0.70, 0.98, 0.85]   # 角色头像（右下）
+  menu_btn:    [0.78, 0.55, 0.95, 0.72]   # 梦字菜单按钮区域
+  bottom_chat: [0.0,  0.85, 0.55, 1.0]    # 底部聊天区
+  bottom_items: [0.55, 0.92, 0.95, 1.0]   # 底部物品快捷栏
+  # 战斗专用
+  battle_info: [0.0,  0.06, 0.15, 0.55]   # 战斗左侧信息（敌情/HP/回合）
+  battle_cmd:  [0.78, 0.06, 1.0,  0.55]   # 战斗右侧指令（决战/总攻等）
+  battle_field: [0.12, 0.06, 0.78, 0.78]  # 战场（敌我双方区域）
+  strategy:    [0.78, 0.0,  1.0,  0.05]   # 切换方案 1 2 3（战斗右上角）
+
+# 任务参数
+task_params:
+  max_fps: 15                 # 梦幻西游是回合制，不需要高帧率
+  detection_interval_ms: 200
+  coord_ocr_enabled: true     # 启用 OCR 识别坐标数字
+  battle_timeout_seconds: 120 # 单场战斗超时
+
+# 拟人化参数覆盖
+behavior_override:
+  reaction_speed: 0.70        # 回合制节奏较慢
+  mouse_jitter: 0.8           # 梦幻西游 UI 按钮较大，不需要太多抖动
+
+# ---- 门派配置 ----
+# 在 agent profile 或 task params 中指定门派，决定战斗策略
+# 以下为各门派推荐的默认战斗策略
+class_battle_strategy:
+  # 物理输出门派
+  大唐官府:
+    primary: attack          # 主要: 物理攻击
+    aoe_skill: 横扫千军      # AOE 特技
+    single_skill: null
+    role: physical_dps
+
+  狮驼岭:
+    primary: attack
+    aoe_skill: 鹰击长空
+    single_skill: null
+    role: physical_dps
+
+  # 法术输出门派
+  魔王寨:
+    primary: spell
+    aoe_spell: 烟雨剑法
+    single_spell: 龙卷雨击
+    role: magic_dps
+
+  龙宫:
+    primary: spell
+    aoe_spell: 东海龙吟
+    single_spell: 龙腾碧海
+    role: magic_dps
+
+  # 封系门派
+  方寸山:
+    primary: spell
+    seal_spell: 天魔舞
+    single_seal: 失心疯
+    role: sealer
+
+  盘丝洞:
+    primary: spell
+    seal_spell: 花飞蝶舞
+    single_seal: 蛛丝束缚
+    role: sealer
+
+  # 辅助门派
+  普陀山:
+    primary: spell
+    heal_spell: 普度众生
+    single_heal: 杨柳甘露
+    revive_spell: 起死回生
+    role: healer
+
+  化生寺:
+    primary: spell
+    heal_spell: 回春咒
+    single_heal: 九转回魂
+    revive_spell: 起死回生
+    role: healer
+
+  # 辅助/物理
+  女儿村:
+    primary: attack
+    aoe_skill: 柔情似水
+    debuff_skill: 落花伤
+    role: physical_support
+
+  地府:
+    primary: spell
+    debuff_spell: 阎罗追命
+    heal_spell: 鬼魂术
+    role: debuffer

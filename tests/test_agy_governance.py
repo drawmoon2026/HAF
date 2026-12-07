@@ -1,0 +1,514 @@
+"""HAF AGY 四层 AI 治理架构离线校验测试。
+
+验证：
+1. Rules 层：各级 AGENTS.md 严格小于 AGY 单文件 24KB 上限且非空；
+2. Skills 层：.agents/skills/*/SKILL.md 具备合法 YAML frontmatter（name/description）；
+3. Registry & Spec 层：governance_registry.json 中所有已登记控制文档存在且包含必备章节；
+4. Hooks 确定性门禁（真实子进程 stdin/stdout 联调）：
+   - PreToolUse 拦截编辑废弃副本 dashboard/task-progress.js；
+   - PreToolUse 拦截对缺失/缺章节 DESIGN.md 的受控模块写业务代码；
+   - PreToolUse 放行编写 DESIGN.md 自身、测试文件及已有合规控制文档的受控模块；
+   - PostToolUse 对合法 .py/.js 静默返回 {}，对语法损坏的 .py/.js 返回 overwriteResult 报错。
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+AGENTS_DIR = REPO_ROOT / ".agents"
+HOOK_SCRIPT = AGENTS_DIR / "hooks" / "guard.py"
+
+
+def _run_hook(payload: dict) -> dict:
+    proc = subprocess.run(
+        [sys.executable, "-X", "utf8", str(HOOK_SCRIPT)],
+        input=json.dumps(payload, ensure_ascii=False),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(AGENTS_DIR),
+        timeout=15,
+    )
+    assert proc.returncode == 0, f"hook 退出异常: stderr={proc.stderr}"
+    return json.loads(proc.stdout)
+
+
+def test_rules_files_exist_and_stay_within_agy_budget():
+    rule_files = [
+        REPO_ROOT / "AGENTS.md",
+        REPO_ROOT / "biz_center" / "AGENTS.md",
+        REPO_ROOT / "biz_center" / "dashboard" / "AGENTS.md",
+        REPO_ROOT / "learning_center" / "AGENTS.md",
+    ]
+    total_bytes = 0
+    for path in rule_files:
+        assert path.is_file(), f"缺少规则文件: {path}"
+        size = len(path.read_bytes())
+        assert 100 < size < 24_000, f"{path} 字节数异常: {size}"
+        total_bytes += size
+    assert total_bytes < 20_000
+    coding_std = REPO_ROOT / "CODING_STANDARDS.md"
+    assert coding_std.is_file() and len(coding_std.read_bytes()) > 1000
+    assert "CODING_STANDARDS.md" in (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+
+
+def test_workspace_skills_have_valid_frontmatter():
+    skills_root = AGENTS_DIR / "skills"
+    skill_files = sorted(skills_root.glob("*/SKILL.md"))
+    assert len(skill_files) >= 4
+    skill_names = {sf.parent.name for sf in skill_files}
+    assert {"spec-first", "biz-interaction", "command-center", "learning-center"}.issubset(skill_names)
+    for sf in skill_files:
+        text = sf.read_text(encoding="utf-8")
+        assert text.startswith("---\n"), f"{sf} 缺少 YAML frontmatter"
+        _, fm, body = text.split("---", 2)
+        meta = yaml.safe_load(fm)
+        assert isinstance(meta, dict)
+        assert meta.get("name") == sf.parent.name
+        assert isinstance(meta.get("description"), str) and len(meta["description"].strip()) >= 20
+        assert body.strip()
+
+
+def test_hooks_json_and_registry_specs_are_valid():
+    hooks_cfg = json.loads((AGENTS_DIR / "hooks.json").read_text(encoding="utf-8"))
+    gate = hooks_cfg["haf-governance-gate"]
+    assert gate["enabled"] is True
+    assert gate["PreToolUse"][0]["matcher"] == "write_file|edit_file"
+    assert gate["PostToolUse"][0]["matcher"] == "write_file|edit_file"
+    assert isinstance(gate.get("Stop"), list) and len(gate["Stop"]) >= 1
+    assert gate["Stop"][0]["type"] == "command"
+    assert "guard.py" in gate["Stop"][0]["command"]
+
+    registry = json.loads((AGENTS_DIR / "governance_registry.json").read_text(encoding="utf-8"))
+    assert registry["schemaVersion"] == 1
+    seen_prefixes = set()
+    for mod in registry["protectedModules"]:
+        norm_prefix = str(mod["prefix"]).rstrip("/") + "/"
+        assert norm_prefix not in seen_prefixes, f"protectedModules 存在重复前缀登记: {norm_prefix}"
+        seen_prefixes.add(norm_prefix)
+        spec = REPO_ROOT / mod["spec"]
+        assert spec.is_file(), f"受控模块 {mod['name']} 缺少登记的控制文档 {mod['spec']}"
+        content = spec.read_text(encoding="utf-8")
+        for section in mod.get("requiredSections") or []:
+            assert section in content, f"{mod['spec']} 缺少章节 {section!r}"
+    for core_prefix in ("biz_center/perception/", "biz_center/capabilities/", "biz_center/campaigns/"):
+        assert core_prefix in seen_prefixes, f"核心业务目录 {core_prefix} 未纳入 protectedModules 硬门禁"
+
+
+def test_pre_tool_use_blocks_forbidden_legacy_files_and_allows_canonical():
+    deny_res = _run_hook(
+        {
+            "hookEventName": "PreToolUse",
+            "workspacePaths": [str(REPO_ROOT)],
+            "cwd": str(REPO_ROOT),
+            "toolCall": {
+                "id": "t1",
+                "name": "edit_file",
+                "args": {"Path": str(REPO_ROOT / "dashboard" / "task-progress.js")},
+            },
+        }
+    )
+    assert deny_res["decision"] == "deny"
+    assert "biz_center/dashboard/task-progress.js" in deny_res["reason"]
+
+    allow_res = _run_hook(
+        {
+            "hookEventName": "PreToolUse",
+            "workspacePaths": [str(REPO_ROOT)],
+            "cwd": str(REPO_ROOT),
+            "toolCall": {
+                "id": "t2",
+                "name": "edit_file",
+                "args": {"Path": str(REPO_ROOT / "biz_center" / "dashboard" / "task-progress.js")},
+            },
+        }
+    )
+    assert allow_res["decision"] == "allow"
+
+
+def test_pre_tool_use_blocks_protected_module_without_design_doc(tmp_path):
+    # 在临时隔离工作区模拟受控目录 biz_center/dashboard/ 缺失 DESIGN.md 的场景
+    (tmp_path / "biz_center" / "dashboard").mkdir(parents=True)
+    target_js = tmp_path / "biz_center" / "dashboard" / "widget.js"
+
+    blocked = _run_hook(
+        {
+            "hookEventName": "PreToolUse",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "toolCall": {"id": "t3", "name": "write_file", "args": {"Path": str(target_js)}},
+        }
+    )
+    assert blocked["decision"] == "deny"
+    assert "DESIGN.md" in blocked["reason"]
+
+    # 放行先创建 DESIGN.md 自身
+    allow_doc = _run_hook(
+        {
+            "hookEventName": "PreToolUse",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "toolCall": {
+                "id": "t4",
+                "name": "write_file",
+                "args": {"Path": str(tmp_path / "biz_center" / "dashboard" / "DESIGN.md")},
+            },
+        }
+    )
+    assert allow_doc["decision"] == "allow"
+
+    # 写一份缺关键章节的空壳 DESIGN.md -> 仍应被拦截
+    (tmp_path / "biz_center" / "dashboard" / "DESIGN.md").write_text("# 空壳\n", encoding="utf-8")
+    blocked_stub = _run_hook(
+        {
+            "hookEventName": "PreToolUse",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "toolCall": {"id": "t5", "name": "write_file", "args": {"Path": str(target_js)}},
+        }
+    )
+    assert blocked_stub["decision"] == "deny"
+    assert "缺少必要章节" in blocked_stub["reason"]
+
+    # 补全章节后 -> 放行代码写入
+    (tmp_path / "biz_center" / "dashboard" / "DESIGN.md").write_text(
+        "# 控制文档\n## 非目标\n- 无\n## 验收\n- pytest\n", encoding="utf-8"
+    )
+    allowed = _run_hook(
+        {
+            "hookEventName": "PreToolUse",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "toolCall": {"id": "t6", "name": "write_file", "args": {"Path": str(target_js)}},
+        }
+    )
+    assert allowed["decision"] == "allow"
+
+
+def test_post_tool_use_checks_python_and_js_syntax(tmp_path):
+    py_dir = tmp_path / "biz_center" / "api"
+    js_dir = tmp_path / "biz_center" / "dashboard"
+    py_dir.mkdir(parents=True)
+    js_dir.mkdir(parents=True)
+
+    good_py = py_dir / "ok.py"
+    bad_py = py_dir / "broken.py"
+    good_py.write_text("x = 1 + 2\n", encoding="utf-8")
+    bad_py.write_text("def broken(:\n    pass\n", encoding="utf-8")
+
+    assert (
+        _run_hook(
+            {
+                "hookEventName": "PostToolUse",
+                "workspacePaths": [str(tmp_path)],
+                "cwd": str(tmp_path),
+                "toolCall": {"id": "p1", "name": "write_file", "args": {"Path": str(good_py)}},
+            }
+        )
+        == {}
+    )
+    bad_py_res = _run_hook(
+        {
+            "hookEventName": "PostToolUse",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "toolCall": {"id": "p2", "name": "write_file", "args": {"Path": str(bad_py)}},
+        }
+    )
+    assert "Python 语法校验失败" in bad_py_res.get("overwriteResult", "")
+
+    if shutil.which("node"):
+        good_js = js_dir / "ok.js"
+        bad_js = js_dir / "broken.js"
+        good_js.write_text("const a = 1;\n", encoding="utf-8")
+        bad_js.write_text("const a = ;\n", encoding="utf-8")
+        assert (
+            _run_hook(
+                {
+                    "hookEventName": "PostToolUse",
+                    "workspacePaths": [str(tmp_path)],
+                    "cwd": str(tmp_path),
+                    "toolCall": {"id": "j1", "name": "write_file", "args": {"Path": str(good_js)}},
+                }
+            )
+            == {}
+        )
+        bad_js_res = _run_hook(
+            {
+                "hookEventName": "PostToolUse",
+                "workspacePaths": [str(tmp_path)],
+                "cwd": str(tmp_path),
+                "toolCall": {"id": "j2", "name": "write_file", "args": {"Path": str(bad_js)}},
+            }
+        )
+        assert "JS 语法校验失败" in bad_js_res.get("overwriteResult", "")
+
+
+def test_learning_center_is_governed_by_agy_pre_and_post_hooks(tmp_path):
+    lc_dir = tmp_path / "learning_center" / "recorder"
+    lc_dir.mkdir(parents=True)
+    target_py = lc_dir / "sample.py"
+
+    # 1) Missing DESIGN.md -> denied by PreToolUse
+    blocked = _run_hook(
+        {
+            "hookEventName": "PreToolUse",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "toolCall": {"id": "lc1", "name": "write_file", "args": {"Path": str(target_py)}},
+        }
+    )
+    assert blocked["decision"] == "deny"
+    assert "learning_center/DESIGN.md" in blocked["reason"]
+
+    # 2) Valid DESIGN.md with required sections -> allowed
+    (tmp_path / "learning_center" / "DESIGN.md").write_text(
+        "# 设计\n## 非目标\n- 无\n## 输出标准\n- v1\n## 验收\n- pytest\n",
+        encoding="utf-8",
+    )
+    allowed = _run_hook(
+        {
+            "hookEventName": "PreToolUse",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "toolCall": {"id": "lc2", "name": "write_file", "args": {"Path": str(target_py)}},
+        }
+    )
+    assert allowed["decision"] == "allow"
+
+    # 3) Broken Python syntax inside learning_center/ -> caught by PostToolUse
+    target_py.write_text("def oops(:\n    pass\n", encoding="utf-8")
+    post_res = _run_hook(
+        {
+            "hookEventName": "PostToolUse",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "toolCall": {"id": "lc3", "name": "write_file", "args": {"Path": str(target_py)}},
+        }
+    )
+    assert "Python 语法校验失败" in post_res.get("overwriteResult", "")
+
+
+def test_pre_tool_use_blocks_forbidden_write_prefixes():
+    for rel in (
+        "data/debug.png",
+        "scratch/tmp.png",
+        "work/out.html",
+        "runs/stray.png",
+        "biz_center/runs/dialog_snapshots/receipt.png",
+        "biz_center/runs/tracker_snapshots/item.png",
+    ):
+        res = _run_hook(
+            {
+                "hookEventName": "PreToolUse",
+                "workspacePaths": [str(REPO_ROOT)],
+                "cwd": str(REPO_ROOT),
+                "toolCall": {
+                    "id": f"fw-{rel}",
+                    "name": "write_file",
+                    "args": {"Path": str(REPO_ROOT / rel)},
+                },
+            }
+        )
+        assert res["decision"] == "deny", f"应拦截禁止散落目录写入: {rel}"
+
+
+def test_workspace_rules_have_valid_agy_frontmatter():
+    rules_dir = AGENTS_DIR / "rules"
+    expected_rules = {
+        "python-standards.md": "glob",
+        "frontend-standards.md": "glob",
+        "config-yaml-standards.md": "glob",
+        "spec-first-planning.md": "model_decision",
+    }
+    valid_triggers = {"always_on", "glob", "model_decision", "manual"}
+    for filename, expected_trigger in expected_rules.items():
+        path = rules_dir / filename
+        assert path.is_file(), f"缺少官方模块化规则文件: {path}"
+        raw_bytes = path.read_bytes()
+        assert 200 < len(raw_bytes) < 24_000, f"{filename} 大小超出 AGY 预算: {len(raw_bytes)}"
+        text = raw_bytes.decode("utf-8")
+        assert text.startswith("---\n"), f"{filename} 缺少 YAML frontmatter"
+        _, fm, body = text.split("---", 2)
+        meta = yaml.safe_load(fm)
+        assert isinstance(meta, dict)
+        # 严格检查官方小写蛇形键名，防止误用 camelCase 被 AGY 静默忽略
+        for key in meta:
+            assert key == key.lower(), f"{filename} frontmatter 禁止使用大写/camelCase 键: {key!r}"
+        trigger = meta.get("trigger")
+        assert trigger in valid_triggers and trigger == expected_trigger
+        assert isinstance(meta.get("description"), str) and len(meta["description"].strip()) >= 10
+        if trigger == "glob":
+            assert isinstance(meta.get("globs"), str) and meta["globs"].strip()
+        assert body.strip()
+
+
+def test_workspace_workflows_exist():
+    workflows_dir = AGENTS_DIR / "workflows"
+    for filename in ("plan-and-execute.md", "code-standards-audit.md"):
+        path = workflows_dir / filename
+        assert path.is_file(), f"缺少官方工作流文件: {path}"
+        text = path.read_text(encoding="utf-8")
+        assert text.startswith("---\n"), f"{filename} 缺少 YAML frontmatter"
+        _, fm, body = text.split("---", 2)
+        meta = yaml.safe_load(fm)
+        assert isinstance(meta, dict) and isinstance(meta.get("description"), str) and meta["description"].strip()
+        assert "## Step 1" in body
+
+
+def test_post_tool_use_enforces_ast_code_standards(tmp_path):
+    api_dir = tmp_path / "biz_center" / "api"
+    api_dir.mkdir(parents=True)
+
+    def _run_post(py_file: Path) -> dict:
+        return _run_hook(
+            {
+                "hookEventName": "PostToolUse",
+                "workspacePaths": [str(tmp_path)],
+                "cwd": str(tmp_path),
+                "toolCall": {"id": f"ast-{py_file.name}", "name": "write_file", "args": {"Path": str(py_file)}},
+            }
+        )
+
+    # 1) 合规文件 -> 静默放行 {}
+    clean_py = api_dir / "clean_helper.py"
+    clean_py.write_text(
+        "from __future__ import annotations\n\n"
+        "_MAX_RETRY_COUNT = 3\n\n"
+        "class CleanService:\n"
+        "    pass\n\n"
+        "def get_status_text(timeout_sec: float = 1.0) -> str:\n"
+        "    return str(timeout_sec)\n",
+        encoding="utf-8",
+    )
+    assert _run_post(clean_py) == {}
+
+    # 2) 裸 except: -> 实时拦截
+    bare_except_py = api_dir / "bare_except.py"
+    bare_except_py.write_text("def run_job():\n    try:\n        return 1\n    except:\n        return 0\n", encoding="utf-8")
+    res = _run_post(bare_except_py)
+    assert "代码规范实时拦截" in res.get("overwriteResult", "")
+    assert "裸 except" in res["overwriteResult"]
+
+    # 3) 重复声明 constants.py 公共常量 -> 实时拦截
+    dup_const_py = api_dir / "dup_const.py"
+    dup_const_py.write_text("STALL_ALLOWED_SCENES = frozenset({'长安城'})\n", encoding="utf-8")
+    res = _run_post(dup_const_py)
+    assert "重复声明跨模块公共常量" in res.get("overwriteResult", "")
+
+    # 4) 非规范类名/函数名 -> 实时拦截
+    bad_name_py = api_dir / "bad_names.py"
+    bad_name_py.write_text("class bad_cls:\n    pass\n\ndef BadFunc():\n    return 1\n", encoding="utf-8")
+    res = _run_post(bad_name_py)
+    assert "PascalCase" in res.get("overwriteResult", "")
+    assert "snake_case" in res.get("overwriteResult", "")
+
+    # 5) 新增 cv2.imread 与硬编码模板路径 -> 实时拦截
+    bad_io_py = api_dir / "bad_io.py"
+    bad_io_py.write_text(
+        "import cv2\n"
+        "def load_tpl():\n"
+        "    return cv2.imread('biz_center/config/ui/btn.png')\n",
+        encoding="utf-8",
+    )
+    res = _run_post(bad_io_py)
+    assert "cv2.imread()" in res.get("overwriteResult", "")
+    assert "硬编码视觉模板路径" in res.get("overwriteResult", "")
+
+    # 6) constants.py 导出可变列表 / 小写名 / 超数量上限 -> 实时拦截
+    const_py = tmp_path / "biz_center" / "constants.py"
+    lines = ["BAD_LIST = [1, 2, 3]", "lower_const = 1"] + [f"CONST_{idx} = {idx}" for idx in range(40)]
+    const_py.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    res = _run_post(const_py)
+    assert "可变容器" in res.get("overwriteResult", "")
+    assert "UPPER_SNAKE_CASE" in res.get("overwriteResult", "")
+    assert "公开常量数超限" in res.get("overwriteResult", "")
+
+
+def test_stop_hook_blocks_violations_and_avoids_loop(tmp_path):
+    git_bin = shutil.which("git")
+    if not git_bin:
+        pytest.skip("环境未安装 git，跳过 Stop 钩子 git 工作区检测测试")
+
+    subprocess.run([git_bin, "init", "-q"], cwd=str(tmp_path), check=True)
+    bad_dir = tmp_path / "biz_center" / "api"
+    bad_dir.mkdir(parents=True)
+    bad_file = bad_dir / "violating.py"
+    bad_file.write_text(
+        "def BadHandler():\n    try:\n        return 1\n    except:\n        return 0\n",
+        encoding="utf-8",
+    )
+
+    # 1) 正常结束且未续跑 -> 拦截并要求继续修复
+    blocked = _run_hook(
+        {
+            "hookEventName": "Stop",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": False,
+        }
+    )
+    assert blocked.get("decision") == "continue"
+    assert "收尾门禁" in blocked.get("reason", "")
+    assert "violating.py" in blocked.get("reason", "")
+
+    # 2) continuationActive=True -> 强制放行，严防死循环
+    no_loop = _run_hook(
+        {
+            "hookEventName": "Stop",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": True,
+        }
+    )
+    assert no_loop == {}
+
+    # 3) 修复违规后 -> 静默放行 {}
+    bad_file.write_text("def handle_request() -> int:\n    return 1\n", encoding="utf-8")
+    clean = _run_hook(
+        {
+            "hookEventName": "Stop",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": False,
+        }
+    )
+    assert clean == {}
+
+
+def test_stop_hook_detects_violations_in_nested_biz_center_repo(tmp_path):
+    """兼容 HAF 顶层仓 + biz_center 独立子仓（根目录忽略 biz_center/）场景。"""
+    git_bin = shutil.which("git")
+    if not git_bin:
+        pytest.skip("环境未安装 git，跳过 Stop 钩子多仓检测测试")
+
+    subprocess.run([git_bin, "init", "-q"], cwd=str(tmp_path), check=True)
+    (tmp_path / ".gitignore").write_text("/biz_center/\n", encoding="utf-8")
+    biz_root = tmp_path / "biz_center"
+    (biz_root / "api").mkdir(parents=True)
+    subprocess.run([git_bin, "init", "-q"], cwd=str(biz_root), check=True)
+
+    bad_file = biz_root / "api" / "nested_bad.py"
+    bad_file.write_text("def BadNested():\n    return 1\n", encoding="utf-8")
+
+    blocked = _run_hook(
+        {
+            "hookEventName": "Stop",
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": False,
+        }
+    )
+    assert blocked.get("decision") == "continue"
+    assert "biz_center/api/nested_bad.py" in blocked.get("reason", "")

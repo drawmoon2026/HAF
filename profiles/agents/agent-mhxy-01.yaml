@@ -1,0 +1,20 @@
+# 梦幻西游 Agent-01 — 龙宫法术输出
+agent_id: agent-mhxy-01
+display_name: 梦幻-龙宫01
+
+behavior:
+  reaction_speed: 0.70     # 回合制节奏适中
+  error_rate: 0.015        # 低误操作率
+  mouse_jitter: 0.8        # 梦幻 UI 较大，抖动小
+  poisson_lambda: 0.40
+
+schedule:
+  active_hours: "09:00-23:00"
+  break_interval_minutes: 120   # 梦幻西游日常较长
+  break_duration_minutes: 15
+
+# 游戏专属参数
+game: mhxy
+mhxy_class: 龙宫                # 门派
+mhxy_level: 109                  # 等级
+mhxy_server: "将军令·风清扬"      # 服务器

@@ -1,0 +1,41 @@
+# 游戏配置模板，复制此文件并重命名为 your_game.yaml
+
+game_name: your_game
+window_title: "游戏窗口标题"      # 用于窗口定位（留空=全屏）
+resolution: [1920, 1080]
+
+# YOLO 模型
+model:
+  path: models/your_game_best.pt   # 训练完后生成
+  confidence_threshold: 0.50
+  nms_iou: 0.45
+
+# 检测类别（与训练时 classes 保持一致）
+classes:
+  - button_confirm
+  - button_cancel
+  - health_bar
+  - menu_icon
+  - npc_marker
+
+# 各类别的点击偏移（部分UI元素中心点不是最佳点击位置）
+click_offsets:
+  button_confirm: [0, 0]
+  health_bar:     [0, 0]
+
+# ROI 区域（减少检测面积，提升帧率）
+# 格式: [left_ratio, top_ratio, right_ratio, bottom_ratio]
+roi:
+  ui_bar:    [0.0,  0.0,  1.0,  0.1]   # 顶部 UI 栏
+  main_area: [0.0,  0.1,  1.0,  0.9]   # 主游戏区域
+  minimap:   [0.85, 0.7,  1.0,  1.0]   # 小地图
+
+# 任务相关参数
+task_params:
+  max_fps: 30
+  detection_interval_ms: 100    # 每隔N毫秒检测一次
+
+# 拟人化参数覆盖（覆盖 agent profile 中的默认值）
+behavior_override:
+  reaction_speed: 0.80
+  mouse_jitter: 1.1

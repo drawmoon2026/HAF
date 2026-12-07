@@ -1,0 +1,80 @@
+# 梦幻西游 — 接取/确认任务
+#
+# 流程:
+#   1. 通过任务追踪面板 或 导航至 NPC 处
+#   2. 点击 NPC 打开对话
+#   3. 选择任务选项
+#   4. 确认接取
+#   5. 验证任务追踪面板更新
+
+task_id: mhxy_quest
+name: 接取任务
+description: 寻找任务 NPC，接取并确认任务
+priority: 1
+max_retry: 3
+timeout_minutes: 10
+
+steps:
+  # ---- Step 1: 检查任务追踪面板 ----
+  - id: quest_s01
+    name: 读取当前任务状态
+    action: mhxy_check_quest_tracker
+    params:
+      save_to: quest_status       # 当前已接任务列表
+    requires_confirmation: false
+    on_failure: skip
+    max_retry: 2
+    timeout_seconds: 10
+
+  # ---- Step 2: 导航到任务 NPC ----
+  - id: quest_s02
+    name: 导航至任务NPC
+    action: mhxy_navigate_to_npc
+    params:
+      npc_name: ""                # 运行时覆盖
+      # 可选: 直接点击任务追踪面板中的 NPC 链接（自动寻路）
+      use_quest_link: true
+    ai_assisted: true
+    requires_confirmation: false
+    on_failure: retry
+    max_retry: 3
+    timeout_seconds: 60
+
+  # ---- Step 3: 等待到达并点击 NPC ----
+  # 流程: F9屏蔽其他玩家 → 点击NPC → 弹出对话框
+  # F9不需要恢复，保持屏蔽状态
+  - id: quest_s03
+    name: 点击目标NPC
+    action: mhxy_click_npc
+    params:
+      npc_name: ""                # 运行时覆盖，如 "女娲精魄"
+      max_wait_seconds: 30
+    requires_confirmation: false
+    on_failure: retry
+    max_retry: 3
+    timeout_seconds: 35
+
+  # ---- Step 4: 处理任务对话 ----
+  - id: quest_s04
+    name: 处理任务对话框
+    action: mhxy_handle_quest_dialog
+    params:
+      # accept / complete / submit_item
+      dialog_action: "accept"
+    ai_assisted: true             # AI 分析对话内容决策
+    requires_confirmation: true
+    confirmation_reason: "确认任务对话内容和接取操作"
+    on_failure: escalate
+    max_retry: 2
+    timeout_seconds: 30
+
+  # ---- Step 5: 确认接取结果 ----
+  - id: quest_s05
+    name: 验证任务接取成功
+    action: mhxy_verify_quest_accepted
+    params:
+      expected_quest_name: ""     # 运行时覆盖
+    requires_confirmation: false
+    on_failure: retry
+    max_retry: 3
+    timeout_seconds: 15

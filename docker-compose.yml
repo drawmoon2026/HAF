@@ -1,0 +1,79 @@
+version: "3.9"
+
+# HAF 主控 + Dashboard 容器化部署 (Phase 5)
+#
+# 使用方式:
+#   docker compose up -d
+#   然后浏览器打开 http://localhost:8765/dashboard/
+#
+# Agent 节点运行在各自 Windows PC 上，不在此 compose 范围内。
+# 训练数据库 (SQLite) 和技能库 (SQLite) 通过 volume 持久化。
+#
+# 告警渠道通过环境变量或 .env 文件配置：
+#   ALERT_DINGTALK_WEBHOOK=...
+#   ALERT_WECOM_WEBHOOK=...
+#   ALERT_SMTP_HOST / PORT / USER / PASSWORD / TO
+#   ANTHROPIC_API_KEY=sk-ant-...
+
+services:
+  master:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: haf-master:latest
+    container_name: haf-master
+    restart: unless-stopped
+    ports:
+      - "8765:8765"
+    volumes:
+      - haf_training:/app/training/data
+      - haf_skills:/app/skill_library/data
+      - haf_models:/app/models
+      - ./profiles:/app/profiles:ro   # 配置只读挂载，热更新时重启服务
+    environment:
+      - PYTHONUNBUFFERED=1
+      - LOG_LEVEL=INFO
+      # 告警渠道（可用 .env 文件覆盖）
+      - ALERT_MIN_LEVEL=${ALERT_MIN_LEVEL:-WARN}
+      - ALERT_RATE_LIMIT=${ALERT_RATE_LIMIT:-60}
+      - ALERT_DINGTALK_WEBHOOK=${ALERT_DINGTALK_WEBHOOK:-}
+      - ALERT_WECOM_WEBHOOK=${ALERT_WECOM_WEBHOOK:-}
+      - ALERT_WEBHOOK=${ALERT_WEBHOOK:-}
+      - ALERT_SMTP_HOST=${ALERT_SMTP_HOST:-}
+      - ALERT_SMTP_PORT=${ALERT_SMTP_PORT:-465}
+      - ALERT_SMTP_USER=${ALERT_SMTP_USER:-}
+      - ALERT_SMTP_PASSWORD=${ALERT_SMTP_PASSWORD:-}
+      - ALERT_SMTP_TO=${ALERT_SMTP_TO:-}
+      # AI API
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8765/api/status')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # Nginx 反向代理（可选）：提供 HTTPS + 静态文件服务
+  # 去掉注释后需要提供 ssl/ 目录中的证书
+  # nginx:
+  #   image: nginx:alpine
+  #   container_name: haf-nginx
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   volumes:
+  #     - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+  #     - ./dashboard:/usr/share/nginx/html:ro
+  #     - ./ssl:/etc/nginx/ssl:ro
+  #   depends_on:
+  #     - master
+
+volumes:
+  haf_training:
+    driver: local
+  haf_skills:
+    driver: local
+  haf_models:
+    driver: local

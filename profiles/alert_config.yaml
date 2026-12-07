@@ -1,0 +1,28 @@
+# 告警配置 (Phase 5)
+# 将此文件中的 URL/凭据替换为真实值，或通过环境变量注入
+
+alert:
+  # 最低告警级别: INFO / WARN / CRITICAL
+  min_level: WARN
+
+  # 同一告警最短间隔（秒），防刷屏
+  rate_limit_seconds: 60
+
+  # 钉钉自定义机器人 webhook
+  # dingtalk_webhook: "https://oapi.dingtalk.com/robot/send?access_token=YOUR_TOKEN"
+
+  # 企业微信机器人 webhook
+  # wecom_webhook: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=YOUR_KEY"
+
+  # 通用 POST webhook（JSON: {level, title, body, source}）
+  # generic_webhook: "http://your-alerting-system/webhook"
+
+  # SMTP 邮件
+  smtp:
+    # host: "smtp.example.com"
+    # port: 465
+    # user: "haf-alert@example.com"
+    # password: "YOUR_PASSWORD"
+    # to:
+    #   - "ops@example.com"
+    #   - "admin@example.com"

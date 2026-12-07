@@ -1,0 +1,50 @@
+# =============================================================================
+# HAF 顶层仓库忽略规则（与 3 个独立业务子仓清晰划分边界）
+# 说明：.agents/、AGENTS.md、CODING_STANDARDS.md、master/、tests/ 等由本顶层仓统一管理
+# =============================================================================
+
+# 1. 独立业务/工具子仓库（各自维护独立 .git 与远端，避免父仓产生脏子模块指针）
+#    约定：后续新增任何独立子仓时，直接在此追加 `/<repo_name>/` 即可
+/biz_center/
+/learning_center/
+/rdp_center/
+/map_parser/
+
+# 2. 归档、运行产物与本地数据库
+/archive/
+/skill_library/*.db
+*.sqlite
+*.sqlite3
+
+# 3. 大体积模型权重、训练集与临时截图产物
+/models/
+*.pt
+*.pth
+*.onnx
+/tests/hdmi_ble_hid/
+/tests/output/
+/tests/*.png
+/tests/*.jpg
+/tests/*.jpeg
+/tests/*.bmp
+/tests/*.mp4
+/tools/screenshots/
+/tools/recorder_data/
+/training/data/
+/dashboard/labeling/
+
+# 4. Python 与测试缓存
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# 5. 本地环境变量、个人工具缓存与系统临时文件
+.env
+.claude/
+*.tmp
+.DS_Store
+Thumbs.db
+* - 副本.*
+新建 文本文档.txt

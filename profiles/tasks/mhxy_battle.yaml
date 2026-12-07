@@ -1,0 +1,129 @@
+# 梦幻西游 — 战斗处理
+#
+# 回合制战斗流程:
+#   1. 检测是否进入战斗场景
+#   2. 每回合: 读取己方/敌方状态（HP/MP/数量）
+#   3. 根据门派角色 + 当前状态选择操作
+#      - 物理门派: 物理攻击 / AOE 特技
+#      - 法术门派: 法术攻击 / AOE 法术
+#      - 封系门派: 封印法术 / 辅助
+#      - 辅助门派: 治疗 / 复活 / 辅助
+#   4. 选择目标 → 确认操作
+#   5. 等待回合结束
+#   6. 循环直到战斗结束
+#
+# 门派和策略由 game config (mhxy.yaml) 中的 class_battle_strategy 定义
+# agent profile 中指定 mhxy_class 字段
+
+task_id: mhxy_battle
+name: 战斗处理
+description: 根据门派和当前状态进行回合制战斗决策
+priority: 0                       # 战斗优先级最高
+max_retry: 1
+timeout_minutes: 15
+
+steps:
+  # ---- Step 1: 检测战斗场景 ----
+  - id: battle_s01
+    name: 检测是否进入战斗
+    action: mhxy_detect_battle
+    params:
+      timeout_seconds: 5
+    requires_confirmation: false
+    on_failure: skip              # 没进入战斗就跳过
+    max_retry: 1
+    timeout_seconds: 10
+
+  # ---- Step 2: 战斗主循环（每回合重复） ----
+  - id: battle_s02
+    name: 读取战斗状态
+    action: mhxy_read_battle_state
+    params:
+      save_to: battle_state
+      # 读取内容: 己方HP/MP、敌方数量/HP、当前回合数、是否轮到自己
+    requires_confirmation: false
+    on_failure: retry
+    max_retry: 5
+    timeout_seconds: 15
+
+  # ---- Step 3: AI 决策战斗操作 ----
+  - id: battle_s03
+    name: 决策战斗操作
+    action: mhxy_battle_decide
+    params:
+      # 门派（从 agent profile 的 mhxy_class 读取）
+      mhxy_class: ""
+      # 策略模式: auto / conservative / aggressive
+      strategy_mode: "auto"
+      # 各策略的阈值
+      hp_heal_threshold: 0.4      # HP 低于 40% 触发治疗
+      mp_conserve_threshold: 0.2  # MP 低于 20% 切换普攻
+      aoe_enemy_threshold: 3     # 敌人 >= 3 个使用 AOE
+    ai_assisted: true
+    requires_confirmation: false
+    on_failure: retry
+    max_retry: 3
+    timeout_seconds: 10
+
+  # ---- Step 4: 执行战斗操作 ----
+  - id: battle_s04
+    name: 执行战斗操作
+    action: mhxy_battle_execute
+    params:
+      # 由 battle_s03 的决策结果填充
+      action_type: ""             # attack / spell / skill / defend / item / escape
+      spell_name: ""              # 法术名（法术/特技时）
+      target_type: ""             # enemy / ally / self
+      target_index: 0             # 目标序号（0=第一个）
+    requires_confirmation: false
+    on_failure: retry
+    max_retry: 3
+    timeout_seconds: 15
+
+  # ---- Step 5: 处理宠物回合 ----
+  - id: battle_s05
+    name: 宠物操作
+    action: mhxy_pet_action
+    params:
+      pet_strategy: "auto"        # auto / attack / skill / defend
+      pet_skill_name: ""          # 指定宠物技能名
+    requires_confirmation: false
+    on_failure: skip              # 宠物操作失败不阻塞
+    max_retry: 2
+    timeout_seconds: 10
+
+  # ---- Step 6: 等待回合结算 ----
+  - id: battle_s06
+    name: 等待回合结算
+    action: mhxy_wait_round_end
+    params:
+      timeout_seconds: 30
+    requires_confirmation: false
+    on_failure: retry
+    max_retry: 2
+    timeout_seconds: 35
+
+  # ---- Step 7: 检查战斗是否结束 ----
+  - id: battle_s07
+    name: 检查战斗结束
+    action: mhxy_check_battle_end
+    params:
+      # 如果战斗未结束，跳回 battle_s02 重新开始下一回合
+      loop_to: battle_s02
+      max_rounds: 30              # 最大回合数（防死循环）
+    requires_confirmation: false
+    on_failure: escalate
+    max_retry: 1
+    timeout_seconds: 10
+
+  # ---- Step 8: 战斗结束处理 ----
+  - id: battle_s08
+    name: 处理战斗结算
+    action: mhxy_battle_cleanup
+    params:
+      # 关闭结算界面、领取奖励等
+      auto_close_dialogs: true
+    requires_confirmation: false
+    on_failure: skip
+    max_retry: 2
+    timeout_seconds: 15

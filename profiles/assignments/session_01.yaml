@@ -1,0 +1,13 @@
+session_id: session_01
+description: 2台执行任务A，2台执行任务B
+
+assignments:
+  - task_id: demo_task
+    agents:
+      - agent-01
+      - agent-02
+
+  - task_id: demo_task
+    agents:
+      - agent-03
+      - agent-04

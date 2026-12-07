@@ -1,0 +1,40 @@
+task_id: demo_task
+name: 演示任务
+description: Phase 1 验收测试任务，验证感知→决策→执行闭环
+priority: 1
+max_retry: 2
+timeout_minutes: 5
+
+steps:
+  - id: s01
+    name: 等待就绪
+    action: wait
+    params:
+      ms: 2000
+    requires_confirmation: false
+    on_failure: skip
+
+  - id: s02
+    name: 点击目标元素（需要替换为实际 label）
+    action: click_label
+    params:
+      label: "button_confirm"   # 替换为 YOLO 模型实际类别名
+      min_confidence: 0.60
+    requires_confirmation: false
+    on_failure: escalate
+    max_retry: 3
+
+  - id: s03
+    name: 人工确认检查点
+    action: noop
+    requires_confirmation: true
+    confirmation_reason: "确认上一步执行结果是否符合预期"
+    on_failure: skip
+
+  - id: s04
+    name: 等待响应
+    action: wait
+    params:
+      ms: 1500
+    requires_confirmation: false
+    on_failure: skip

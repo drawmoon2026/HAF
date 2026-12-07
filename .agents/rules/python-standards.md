@@ -42,7 +42,7 @@ description: HAF Python 代码级规范（变量/函数命名、常量作用域�
 
 ## 4. Windows I/O、视觉与性能红线
 
-- **中文路径图像 I/O**：严禁新增 `cv2.imread(...)` / `cv2.imwrite(...)`；统一使用 `np.fromfile` + `cv2.imdecode` 与 `cv2.imencode` + `.tofile()`。
+- **中文路径图像 I/O**：严禁新增 `cv2.imread(...)` / `cv2.imwrite(...)`；`biz_center` 统一使用 `biz_center.image_io.read_image_bgr / write_image_bgr`（底层 `np.fromfile` + `cv2.imdecode` 与 `cv2.imencode` + `.tofile()`）。
 - **视觉模板引用**：严禁硬编码 `config/ui/` 或 `config/anchors/` 文件路径（`template_registry.py` 除外）；统一走 `get_template_registry()`。
 - **零热路径长盲等**：交互/监控热路径禁止 `time.sleep(>=1.0)` 盲等，必须改用 `observer.wait_for_snapshot()` 事件唤醒或小步状态轮询。
 - **零无引导整图 OCR**：先做像素门控或局部 ROI 裁剪再调 OCR，严禁高频整屏 OCR。

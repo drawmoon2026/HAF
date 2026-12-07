@@ -11,6 +11,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -X utf8 hooks/guard.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

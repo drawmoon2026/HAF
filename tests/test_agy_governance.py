@@ -81,6 +81,7 @@ def test_hooks_json_and_registry_specs_are_valid():
     gate = hooks_cfg["haf-governance-gate"]
     assert gate["enabled"] is True
     assert gate["PreToolUse"][0]["matcher"] == "write_file|edit_file"
+    assert any(item.get("matcher") == "run_command" for item in gate["PreToolUse"])
     assert gate["PostToolUse"][0]["matcher"] == "write_file|edit_file"
     assert isinstance(gate.get("Stop"), list) and len(gate["Stop"]) >= 1
     assert gate["Stop"][0]["type"] == "command"
@@ -327,6 +328,7 @@ def test_workspace_rules_have_valid_agy_frontmatter():
         "frontend-standards.md": "glob",
         "config-yaml-standards.md": "glob",
         "spec-first-planning.md": "model_decision",
+        "campaign-shimen.md": "glob",
     }
     valid_triggers = {"always_on", "glob", "model_decision", "manual"}
     for filename, expected_trigger in expected_rules.items():
@@ -512,3 +514,189 @@ def test_stop_hook_detects_violations_in_nested_biz_center_repo(tmp_path):
     )
     assert blocked.get("decision") == "continue"
     assert "biz_center/api/nested_bad.py" in blocked.get("reason", "")
+
+
+def test_stop_hook_isolates_checks_by_conversation_id(tmp_path):
+    """多代理并行会话隔离：会话 A 写入违规代码时，只读/无关会话 B 绝不被 Stop 钩子连坐打回。"""
+    api_dir = tmp_path / "biz_center" / "api"
+    dash_dir = tmp_path / "biz_center" / "dashboard"
+    api_dir.mkdir(parents=True)
+    dash_dir.mkdir(parents=True)
+
+    conv_a = "conv-alpha-isolation-001"
+    conv_b = "conv-beta-isolation-002"
+    conv_readonly = "conv-readonly-isolation-003"
+
+    bad_a = api_dir / "violating_a.py"
+    bad_a.write_text("def BadSessionA():\n    try:\n        return 1\n    except:\n        return 0\n", encoding="utf-8")
+    ok_js_b = dash_dir / "panel_b.js"
+    ok_js_b.write_text("const ok = true;\n", encoding="utf-8")
+
+    # 1) 会话 A 写入违规 .py -> PostToolUse 记账并实时报警
+    post_a = _run_hook(
+        {
+            "hookEventName": "PostToolUse",
+            "conversationId": conv_a,
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "toolCall": {"id": "pa1", "name": "write_file", "args": {"Path": str(bad_a)}},
+        }
+    )
+    assert "代码规范实时拦截" in post_a.get("overwriteResult", "")
+
+    # 2) 会话 B 仅写了合法 JS -> PostToolUse 记账并放行
+    assert (
+        _run_hook(
+            {
+                "hookEventName": "PostToolUse",
+                "conversationId": conv_b,
+                "workspacePaths": [str(tmp_path)],
+                "cwd": str(tmp_path),
+                "toolCall": {"id": "pb1", "name": "write_file", "args": {"Path": str(ok_js_b)}},
+            }
+        )
+        == {}
+    )
+
+    # 3) 只读会话与会话 B 触发 Stop -> 均必须直接放行 {}，不受会话 A 违规文件影响
+    for clean_conv in (conv_readonly, conv_b):
+        res = _run_hook(
+            {
+                "hookEventName": "Stop",
+                "conversationId": clean_conv,
+                "workspacePaths": [str(tmp_path)],
+                "cwd": str(tmp_path),
+                "terminationReason": "NO_TOOL_CALL",
+                "continuationActive": False,
+            }
+        )
+        assert res == {}, f"无关/只读会话 {clean_conv} 不应被其他会话的违规文件拦截"
+
+    # 4) 会话 A 自身触发 Stop -> 精准拦截 violating_a.py
+    stop_a = _run_hook(
+        {
+            "hookEventName": "Stop",
+            "conversationId": conv_a,
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": False,
+        }
+    )
+    assert stop_a.get("decision") == "continue"
+    assert "biz_center/api/violating_a.py" in stop_a.get("reason", "")
+
+    # 5) 会话 A 修复违规后触发 Stop -> 静默放行 {}
+    bad_a.write_text("def handle_session_a() -> int:\n    return 1\n", encoding="utf-8")
+    stop_a_fixed = _run_hook(
+        {
+            "hookEventName": "Stop",
+            "conversationId": conv_a,
+            "workspacePaths": [str(tmp_path)],
+            "cwd": str(tmp_path),
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": False,
+        }
+    )
+    assert stop_a_fixed == {}
+
+
+def test_pre_tool_use_blocks_destructive_git_commands():
+    blocked_cmds = (
+        "git reset --hard",
+        "git -C biz_center reset --hard HEAD~1",
+        "git checkout -- .",
+        "git checkout .",
+        "git restore --worktree .",
+        "git clean -fd",
+        "git clean -fdx",
+        "git clean --force -d",
+    )
+    for cmd in blocked_cmds:
+        res = _run_hook(
+            {
+                "hookEventName": "PreToolUse",
+                "workspacePaths": [str(REPO_ROOT)],
+                "cwd": str(REPO_ROOT),
+                "toolCall": {"id": "cmd-deny", "name": "run_command", "args": {"CommandLine": cmd}},
+            }
+        )
+        assert res.get("decision") == "deny", f"应拦截破坏性命令: {cmd}"
+        assert "防撞车拦截" in res.get("reason", "")
+
+    allowed_cmds = (
+        "git status --short",
+        "git diff --stat",
+        "git checkout -b feat/test",
+        "git checkout -- biz_center/api/ok.py",
+        "git clean -nd",
+        "python -X utf8 -m pytest -q tests/test_agy_governance.py",
+    )
+    for cmd in allowed_cmds:
+        res = _run_hook(
+            {
+                "hookEventName": "PreToolUse",
+                "workspacePaths": [str(REPO_ROOT)],
+                "cwd": str(REPO_ROOT),
+                "toolCall": {"id": "cmd-allow", "name": "run_command", "args": {"CommandLine": cmd}},
+            }
+        )
+        assert res.get("decision") == "allow", f"正常命令不应被误拦: {cmd}"
+
+
+def test_subagent_orchestration_and_static_agents_valid():
+    skill_path = AGENTS_DIR / "skills" / "subagent-orchestration" / "SKILL.md"
+    assert skill_path.is_file()
+    skill_text = skill_path.read_text(encoding="utf-8")
+    _, skill_fm, skill_body = skill_text.split("---", 2)
+    skill_meta = yaml.safe_load(skill_fm)
+    assert skill_meta.get("name") == "subagent-orchestration"
+    assert "biz-framework-dev" in skill_body and "campaign-dev" in skill_body
+
+    expected_agents = {
+        "biz-framework-dev": True,
+        "campaign-dev": False,
+        "shimen-dev": False,
+        "biz-ops-dev": True,
+        "aux-dev": False,
+    }
+    agents_dir = AGENTS_DIR / "agents"
+    for agent_name, expected_main in expected_agents.items():
+        path = agents_dir / f"{agent_name}.md"
+        assert path.is_file(), f"缺少静态子代理定义: {path}"
+        text = path.read_text(encoding="utf-8")
+        assert text.startswith("---\n"), f"{path} 缺少 YAML frontmatter"
+        _, fm, body = text.split("---", 2)
+        meta = yaml.safe_load(fm)
+        assert isinstance(meta, dict)
+        assert meta.get("name") == agent_name
+        assert isinstance(meta.get("description"), str) and len(meta["description"].strip()) >= 20
+        assert meta.get("subagent") is True
+        assert meta.get("mainAgent") is expected_main
+        assert isinstance(meta.get("tools"), list) and len(meta["tools"]) >= 3
+        assert body.strip()
+
+    py_rule = (AGENTS_DIR / "rules" / "python-standards.md").read_text(encoding="utf-8")
+    fe_rule = (AGENTS_DIR / "rules" / "frontend-standards.md").read_text(encoding="utf-8")
+    assert "biz_center.image_io.read_image_bgr" in py_rule
+    assert "html(...)" in fe_rule
+
+
+def test_shimen_campaign_rule_agent_and_templates_valid():
+    shimen_rule = (AGENTS_DIR / "rules" / "campaign-shimen.md").read_text(encoding="utf-8")
+    assert "shimen*.py" in shimen_rule
+    assert "begin_effect" in shimen_rule and "return_to_purchase" in shimen_rule
+    assert "test_shimen_batch.py" in shimen_rule
+
+    shimen_agent = (AGENTS_DIR / "agents" / "shimen-dev.md").read_text(encoding="utf-8")
+    assert "biz_center/campaigns/shimen.py" in shimen_agent
+    assert "biz_center/run_shimen.py" in shimen_agent
+    assert "solo" in shimen_agent and "biz-framework-dev" in shimen_agent
+
+    tpl_root = AGENTS_DIR / "skills" / "subagent-orchestration" / "resources"
+    rule_tpl = (tpl_root / "CAMPAIGN_RULE_TEMPLATE.md").read_text(encoding="utf-8")
+    agent_tpl = (tpl_root / "CAMPAIGN_AGENT_TEMPLATE.md").read_text(encoding="utf-8")
+    for tpl in (rule_tpl, agent_tpl):
+        assert "<campaign_slug>" in tpl
+        assert "solo" in tpl and "party" in tpl
+    assert "回报格式" in agent_tpl

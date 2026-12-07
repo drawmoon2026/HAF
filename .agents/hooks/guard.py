@@ -1,27 +1,33 @@
 """HAF AGY Lifecycle Hook 确定性硬门禁。
 
 支持事件（遵循 Antigravity hooks.json camelCase JSON 契约）：
-- PreToolUse (write_file | edit_file):
+- PreToolUse (write_file | edit_file | run_command):
     1. 拦截对废弃旧副本（如 dashboard/task-progress.js）的误改；
     2. 拦截对禁止散落写入目录前缀的写入；
-    3. 拦截对已登记受控模块在缺少有效 DESIGN.md / ARCHITECTURE.md 时的代码写入。
+    3. 拦截对已登记受控模块在缺少有效 DESIGN.md / ARCHITECTURE.md 时的代码写入；
+    4. 拦截 run_command 中的破坏性 Git 清盘命令（防多代理并行误清未提交改动）。
 - PostToolUse (write_file | edit_file):
-    1. 修改 .py 文件后即刻执行 py_compile 语法检查 + 零依赖 AST 代码规范检查（biz_center/ 生产代码）；
-    2. 修改 biz_center/dashboard/*.js 后即刻执行 node --check 语法检查；
-    3. 修改 biz_center/config/*.yaml 后即刻执行离线资源校验（test_offline_resources.py）。
+    1. 按 conversationId 在系统临时目录记录本会话触达的文件路径（供 Stop 会话隔离校验，零仓库污染）；
+    2. 修改 .py 文件后即刻执行 py_compile 语法检查 + 零依赖 AST 代码规范检查（biz_center/ 生产代码）；
+    3. 修改 biz_center/dashboard/*.js 后即刻执行 node --check 语法检查；
+    4. 修改 biz_center/config/*.yaml 后即刻执行离线资源校验（test_offline_resources.py）。
 - Stop:
-    1. 在正常结束且 continuationActive 非真时，扫描工作区已修改的 biz_center/ 生产 .py 文件；
+    1. 在正常结束且 continuationActive 非真时，若含 conversationId 则仅校验本会话改过的 biz_center/ 生产 .py 文件（只读/无关子代理直接放行）；无 conversationId 时兼容回退 git status 全仓扫描；
     2. 若存在代码规范违规，返回 decision="continue" 拦截交差并驱动修复；确保单轮最多打回一次防死循环。
 """
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from typing import Any, Dict, Final, Optional
 
 AGENTS_DIR: Final[Path] = Path(__file__).resolve().parents[1]
@@ -43,6 +49,38 @@ _TEMPLATE_PATH_EXEMPT: Final[frozenset[str]] = frozenset({
 _MUTABLE_CALL_NAMES: Final[frozenset[str]] = frozenset({"list", "dict", "set"})
 _MAX_GLOBAL_CONSTANTS_COUNT: Final[int] = 40
 _MAX_STOP_VIOLATIONS_SHOWN: Final[int] = 12
+_TOUCHED_STATE_ROOT: Final[Path] = Path(tempfile.gettempdir()) / "haf_agy_touched"
+_TOUCHED_MAX_ENTRIES: Final[int] = 200
+_TOUCHED_TTL_SEC: Final[float] = 24.0 * 3600.0
+_GIT_ARG: Final[str] = r'(?:"[^"]+"|\'[^\']+\'|\S+)'
+_GIT_CMD_PREFIX: Final[str] = (
+    r"(?:^|[\s;|&(])git(?:\.exe)?"
+    rf"(?:\s+(?:-[Cc]\s+{_GIT_ARG}|--(?:git-dir|work-tree|namespace)\s+{_GIT_ARG}|-\S+))*\s+"
+)
+_DESTRUCTIVE_GIT_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    (
+        "git reset --hard",
+        re.compile(rf"{_GIT_CMD_PREFIX}reset\b[^\n;|&]*--hard\b", re.IGNORECASE),
+    ),
+    (
+        "git checkout .",
+        re.compile(rf"{_GIT_CMD_PREFIX}checkout\s+(?:--\s+)?\.(?:\s|$|[;|&)])", re.IGNORECASE),
+    ),
+    (
+        "git restore .",
+        re.compile(
+            rf"{_GIT_CMD_PREFIX}restore\s+(?:(?:--staged|--worktree|-W|-S)\s+)*(?:--\s+)?\.(?:\s|$|[;|&)])",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "git clean -f",
+        re.compile(
+            rf"{_GIT_CMD_PREFIX}clean\b(?=[^\n;|&]*(?:\s-[a-zA-Z]*f|--force\b))",
+            re.IGNORECASE,
+        ),
+    ),
+)
 
 
 def _load_registry(path: Path = DEFAULT_REGISTRY_PATH) -> Dict[str, Any]:
@@ -81,7 +119,103 @@ def _is_test_path(rel: str) -> bool:
     return "tests" in parts or parts[-1].startswith("test_")
 
 
+def _extract_conversation_id(payload: Dict[str, Any]) -> str:
+    raw = payload.get("conversationId")
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _session_state_path(root: Path, conversation_id: str) -> Path:
+    ws_hash = hashlib.sha256(str(root.resolve()).lower().encode("utf-8")).hexdigest()[:16]
+    safe_conv = re.sub(r"[^A-Za-z0-9_.-]+", "_", conversation_id)[:80] or "default"
+    return _TOUCHED_STATE_ROOT / ws_hash / f"{safe_conv}.json"
+
+
+def _prune_expired_session_files(state_dir: Path, now_ts: float) -> None:
+    try:
+        for item in state_dir.iterdir():
+            if item.suffix != ".json":
+                continue
+            try:
+                if now_ts - item.stat().st_mtime > _TOUCHED_TTL_SEC:
+                    item.unlink(missing_ok=True)
+            except OSError:
+                continue
+    except OSError:
+        return
+
+
+def _record_session_touched_file(root: Path, conversation_id: str, rel: str) -> None:
+    if not conversation_id or not rel:
+        return
+    state_file = _session_state_path(root, conversation_id)
+    now_ts = time.time()
+    try:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        _prune_expired_session_files(state_file.parent, now_ts)
+        files: list[str] = []
+        if state_file.is_file():
+            try:
+                loaded = json.loads(state_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("files"), list):
+                    files = [str(p) for p in loaded["files"] if isinstance(p, str)]
+            except (OSError, ValueError):
+                files = []
+        if rel in files:
+            files.remove(rel)
+        files.append(rel)
+        if len(files) > _TOUCHED_MAX_ENTRIES:
+            files = files[-_TOUCHED_MAX_ENTRIES:]
+        tmp_file = state_file.with_suffix(f".{os.getpid()}.tmp")
+        tmp_file.write_text(
+            json.dumps({"updatedAt": now_ts, "files": files}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        os.replace(tmp_file, state_file)
+    except OSError:
+        return
+
+
+def _load_session_touched_files(root: Path, conversation_id: str) -> list[str]:
+    if not conversation_id:
+        return []
+    state_file = _session_state_path(root, conversation_id)
+    if not state_file.is_file():
+        return []
+    try:
+        loaded = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(loaded, dict) or not isinstance(loaded.get("files"), list):
+        return []
+    return [str(p) for p in loaded["files"] if isinstance(p, str)]
+
+
+def _check_destructive_run_command(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    tool_call = payload.get("toolCall") or {}
+    args = tool_call.get("args") or {}
+    tool_name = str(tool_call.get("name") or "")
+    raw_cmd = args.get("CommandLine") or args.get("command")
+    if tool_name != "run_command" and not raw_cmd:
+        return None
+    if not isinstance(raw_cmd, str) or not raw_cmd.strip():
+        return None
+    for label, pattern in _DESTRUCTIVE_GIT_PATTERNS:
+        if pattern.search(raw_cmd):
+            return {
+                "decision": "deny",
+                "reason": (
+                    f"[AGY 防撞车拦截] 禁止在代理会话中执行破坏性 Git 清盘命令（命中 `{label}`），"
+                    "避免清空主窗口或其他子代理未提交改动。如确需操作请由用户在终端手动执行。"
+                ),
+            }
+    return None
+
+
 def handle_pre_tool_use(payload: Dict[str, Any], registry: Dict[str, Any]) -> Dict[str, Any]:
+    cmd_block = _check_destructive_run_command(payload)
+    if cmd_block is not None:
+        return cmd_block
+
     root = _resolve_workspace_root(payload)
     target = _extract_target_path(payload, root)
     if target is None:
@@ -291,6 +425,9 @@ def handle_post_tool_use(payload: Dict[str, Any], registry: Dict[str, Any]) -> D
     rel = _rel_posix(target, root)
     if rel is None:
         return {}
+    conv_id = _extract_conversation_id(payload)
+    if conv_id:
+        _record_session_touched_file(root, conv_id, rel)
     rel_lower = rel.lower()
 
     # 1. Python 语法快速校验 + 实时 AST 代码规范拦截
@@ -389,7 +526,13 @@ def handle_stop(payload: Dict[str, Any], registry: Dict[str, Any]) -> Dict[str, 
         return {}
 
     root = _resolve_workspace_root(payload)
-    changed_files = _list_modified_biz_center_py_files(root)
+    conv_id = _extract_conversation_id(payload)
+    if conv_id:
+        changed_files = [
+            rel for rel in _load_session_touched_files(root, conv_id) if _is_biz_center_prod_py(rel)
+        ]
+    else:
+        changed_files = _list_modified_biz_center_py_files(root)
     if not changed_files:
         return {}
 

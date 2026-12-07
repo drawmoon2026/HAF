@@ -23,6 +23,6 @@ description: HAF 指挥中心前端 JS/HTML/CSS 规范
 
 ## 3. 安全、异步与校验硬线
 
-- **防 XSS**：动态文本优先写入 `element.textContent`；确需拼装 HTML 时必须通过统一转义函数（`escapeHtml`）转义外部接口返回的字符串。
+- **防 XSS**：动态文本优先写入 `element.textContent`；确需拼装 HTML 时必须通过统一转义函数（`html(...)`）转义外部接口返回的字符串。
 - **异步防竞态**：轮询刷新或切换筛选条件时，必须使用递增请求序号或 `AbortController` 丢弃过期响应，避免旧数据覆盖新状态。
 - **语法门禁**：每次修改 `.js` 文件后必须确保 `node --check` 零报错（`PostToolUse` Hook 自动校验）。

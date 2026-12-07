@@ -35,7 +35,7 @@ tools:
 
 1. 改前先读 `biz_center/INTERACTION_DESIGN.md`、`biz_center/AGENTS.md` 与 `.agents/skills/biz-interaction/SKILL.md`。
 2. 严禁裸 `except:`、严禁 `cv2.imread/imwrite`（改用 `biz_center.image_io`）、严禁热路径 `time.sleep(>=1.0)` 与无引导整图 OCR。
-3. 严禁重启 `:8811` / `:8765` 服务、严禁触发实机 RDP 操控、严禁执行破坏性 Git 清盘命令。
+3. 严禁启停或重启 `:8800` / `:8811` / `:8765` 服务、严禁触发实机 RDP 操控、严禁执行破坏性 Git 清盘命令（需重载请在回报第 4 段写明）。
 4. 只跑与本次改动相关的定向离线 `pytest`（禁止与其他代理争抢全量回归）。
 
 ## 回报格式（严格 4 段，≤30 行）

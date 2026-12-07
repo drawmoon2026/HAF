@@ -34,7 +34,7 @@ tools:
 
 1. 动代码前先核对 `biz_center/INTERACTION_DESIGN.md` 与 `biz_center/GAME_RULES.md`，通过 `CampaignBase` 与 `GameCapabilities` 消费底座能力。
 2. 遵循 Python 硬规范（变量单位后缀、单模块局部常量放文件顶部 `_UPPER_SNAKE_CASE`、禁裸 `except:`、禁 `cv2.imread/imwrite`、禁热路径 `time.sleep(>=1.0)`）。
-3. 严禁重启 `:8811` / `:8765` 服务、严禁实机 RDP 操控、严禁破坏性 Git 清盘命令。
+3. 严禁启停或重启 `:8800` / `:8811` / `:8765` 服务、严禁实机 RDP 操控、严禁破坏性 Git 清盘命令（需重载请在回报第 4 段写明）。
 4. 只跑本玩法的定向离线 `pytest`（涉及玩法配置变动加跑 `biz_center/tests/test_offline_resources.py`）。
 
 ## 回报格式（严格 4 段，≤30 行）

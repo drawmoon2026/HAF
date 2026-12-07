@@ -30,7 +30,7 @@ tools:
 
 1. 改前先读 `biz_center/dashboard/DESIGN.md`、`biz_center/dashboard/AGENTS.md` 与 `.agents/skills/command-center/SKILL.md`。
 2. 前端所有动态插值必须经 `html(...)` 转义或纯 DOM API；写操作 POST 统一走 `_check_origin(request)` + `dispatch.command_lock`；静态文件路由必须 `resolve()` + `is_relative_to()`。
-3. 严禁重启线上 `:8811` / `:8765` 服务与执行破坏性 Git 清盘命令。
+3. 严禁启停或重启 `:8800` / `:8811` / `:8765` 服务与执行破坏性 Git 清盘命令（后端改动需重载请在回报第 4 段写明）。
 4. 改后必跑 `node --check biz_center/dashboard/task-progress.js` 与定向指挥中心 pytest。
 
 ## 回报格式（严格 4 段，≤30 行）

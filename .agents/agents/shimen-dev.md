@@ -36,7 +36,7 @@ tools:
 
 1. 改前先核对 `.agents/rules/campaign-shimen.md`、`biz_center/GAME_RULES.md`（师门主循环）与 `biz_center/INTERACTION_DESIGN.md`。
 2. 严守 `begin_effect` / `confirm_effect` 待确认断点、`return_to_purchase` 回退、原地续领与 `own_slot` 单窗锁语义；遵守 Python 规范（禁裸 `except:`、禁 `cv2.imread/imwrite`、禁热路径 `time.sleep(>=1.0)`、局部常量放文件顶部 `_UPPER_SNAKE_CASE`）。
-3. 严禁重启 `:8811` / `:8765` 服务、严禁执行实机 RDP 操控、严禁破坏性 Git 清盘命令。
+3. 严禁启停或重启 `:8800` / `:8811` / `:8765` 服务、严禁执行实机 RDP 操控、严禁破坏性 Git 清盘命令（需重载请在回报第 4 段写明）。
 4. 只跑师门定向离线测试：
    `python -X utf8 -m pytest -q biz_center/tests/test_shimen_batch.py biz_center/tests/test_shimen_progress.py biz_center/tests/test_campaign_runtime.py`
 

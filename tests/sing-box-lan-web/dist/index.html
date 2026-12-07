@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>局域网共享</title>
+  <style>
+    :root {
+      font-family: system-ui, "Microsoft YaHei", sans-serif;
+      color: #142037;
+      background: #edf2fa;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+
+    main {
+      width: min(100% - 2rem, 44rem);
+      margin: clamp(1.25rem, 6vw, 4rem) auto;
+      padding: clamp(1rem, 4vw, 2rem);
+      border: 1px solid #d7e1ef;
+      border-radius: 1.125rem;
+      background: #fff;
+      box-shadow: 0 12px 36px #1b37670d;
+    }
+
+    h1 {
+      margin: 0 0 .5rem;
+      font-size: clamp(1.65rem, 5vw, 2.25rem);
+      line-height: 1.2;
+    }
+
+    .intro { margin: 0; line-height: 1.6; color: #4b5b73; }
+
+    .actions { display: flex; flex-wrap: wrap; gap: .625rem; }
+
+    button {
+      display: inline-flex;
+      flex: 1 0 8.5rem;
+      align-items: center;
+      justify-content: center;
+      min-height: 3rem;
+      padding: .625rem 1rem;
+      border: 1px solid #c9d7ed;
+      border-radius: .625rem;
+      font: inherit;
+      font-weight: 650;
+      text-decoration: none;
+      background: #fff;
+      color: #173963;
+      cursor: pointer;
+    }
+
+    button {
+      border-color: #174fbc;
+      background: #174fbc;
+      color: #fff;
+    }
+
+    button:disabled { opacity: .55; cursor: default; }
+    button:focus-visible, a:focus-visible, textarea:focus-visible {
+      outline: 3px solid #5184e0;
+      outline-offset: 3px;
+    }
+
+    #status {
+      min-height: 1.5rem;
+      margin: .625rem 0 1rem;
+      color: #364d6a;
+      line-height: 1.5;
+    }
+
+    label { display: block; margin-bottom: .5rem; font-weight: 650; }
+
+    textarea {
+      display: block;
+      width: 100%;
+      height: clamp(14rem, 45vh, 25rem);
+      resize: vertical;
+      padding: .875rem;
+      border: 1px solid #263951;
+      border-radius: .625rem;
+      background: #111e30;
+      color: #f0f5ff;
+      font: 1rem/1.5 ui-monospace, Consolas, monospace;
+      tab-size: 2;
+    }
+
+    [hidden] { display: none !important; }
+    .intro { margin-bottom: 1rem; }
+    section { margin-top: 1.25rem; }
+    h2 { margin: 0 0 .75rem; font-size: 1.2rem; }
+    form input[type="text"] {
+      width: 100%;
+      min-height: 2.75rem;
+      padding: .5rem .75rem;
+      margin-bottom: .875rem;
+      border: 1px solid #a8b9d0;
+      border-radius: .625rem;
+      font: inherit;
+    }
+    .secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 2.75rem;
+      padding: .45rem .75rem;
+      border: 1px solid #c9d7ed;
+      border-radius: .625rem;
+      color: #173963;
+      text-decoration: none;
+      background: #fff;
+      font: inherit;
+      font-weight: 650;
+    }
+    .compact { flex: none; min-width: 3rem; }
+    .section-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+    .section-heading h2 { margin: 0; }
+    ul { margin: .65rem 0 0; padding: 0; list-style: none; }
+    li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: .4rem 1rem;
+      padding: .75rem 0;
+      border-bottom: 1px solid #d7e1ef;
+    }
+    li strong { display: block; overflow-wrap: anywhere; }
+    li span { color: #4b5b73; font-size: .9rem; }
+    li > div:first-child { flex: 1 1 9rem; min-width: 0; }
+    .file-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+    textarea { margin-bottom: .625rem; }
+    #note-content {
+      height: 11rem;
+      border-color: #a8b9d0;
+      color: #142037;
+      background: #f8fbff;
+    }
+    .feedback { color: #364d6a; line-height: 1.5; margin: .625rem 0 0; }
+    .feedback:empty, #status:empty { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>局域网共享</h1>
+    <p class="intro">在手机或电脑上打开同一个地址，上传文件、下载文件或粘贴文字。</p>
+    <div class="actions">
+      <button type="button" id="new-note">新建</button>
+      <button type="button" class="secondary" id="upload-files">上传文件</button>
+      <input type="file" id="file-picker" multiple hidden>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+
+    <section id="note-panel" hidden aria-labelledby="note-title">
+      <h2 id="note-title">新建文本</h2>
+      <form id="note-form">
+        <label for="note-name">文件名（可选）</label>
+        <input type="text" id="note-name" maxlength="165" placeholder="例如 notes.txt" autocomplete="off">
+        <label for="note-content">粘贴内容</label>
+        <textarea id="note-content" required spellcheck="false" autocapitalize="off" placeholder="把要传到电脑的内容粘贴在这里"></textarea>
+        <div class="actions">
+          <button type="submit" id="save-note">保存到电脑</button>
+          <button type="button" class="secondary" id="cancel-note">取消</button>
+        </div>
+        <p class="feedback" id="note-feedback" role="status"></p>
+      </form>
+    </section>
+
+    <section aria-labelledby="files-title">
+      <div class="section-heading">
+        <h2 id="files-title">共享文件</h2>
+        <button type="button" class="secondary compact" id="refresh-files">刷新</button>
+      </div>
+      <ul id="shared-files"></ul>
+      <p class="feedback" id="file-feedback" role="status">正在读取共享目录…</p>
+    </section>
+
+    <section id="preview-panel" hidden aria-labelledby="preview-title">
+      <h2 id="preview-title">文件内容</h2>
+      <label for="preview-content" id="preview-name"></label>
+      <textarea id="preview-content" readonly spellcheck="false" autocapitalize="off" wrap="off"></textarea>
+      <div class="actions">
+        <button type="button" id="copy-content">复制内容</button>
+        <button type="button" class="secondary" id="close-preview">关闭</button>
+      </div>
+      <p class="feedback" id="preview-feedback" role="status"></p>
+    </section>
+  </main>
+  <script>
+    const elements = Object.fromEntries(
+      Array.from(document.querySelectorAll("[id]"), (element) => [element.id, element])
+    );
+    const MAX_COPY_BYTES = 1024 * 1024;
+    const REFRESH_INTERVAL_MS = 4000;
+    const TEXT_EXTENSION = /\.(txt|md|json|log|csv|ya?ml|ini|xml)$/i;
+    let listVersion = 0;
+    let previewVersion = 0;
+    let shownFiles = null;
+
+    function fileUrl(path, name) {
+      return path + "?" + new URLSearchParams({ name });
+    }
+
+    function formatSize(size) {
+      if (size < 1024) return size + " B";
+      if (size < 1024 * 1024) return (size / 1024).toFixed(1) + " KB";
+      return (size / (1024 * 1024)).toFixed(1) + " MB";
+    }
+
+    function renderFile({ name, size }) {
+      const item = document.createElement("li");
+      const description = document.createElement("div");
+      const fileName = document.createElement("strong");
+      const fileSize = document.createElement("span");
+      const fileActions = document.createElement("div");
+      const download = document.createElement("a");
+
+      fileName.textContent = name;
+      fileSize.textContent = formatSize(size);
+      description.append(fileName, fileSize);
+      fileActions.className = "file-actions";
+      download.className = "secondary compact";
+      download.href = fileUrl("/api/download", name);
+      download.download = name;
+      download.textContent = "下载";
+      download.setAttribute("aria-label", "下载 " + name);
+      fileActions.append(download);
+      if (TEXT_EXTENSION.test(name) && size <= MAX_COPY_BYTES) {
+        const preview = document.createElement("button");
+        preview.type = "button";
+        preview.className = "secondary compact";
+        preview.textContent = "查看";
+        preview.setAttribute("aria-label", "查看 " + name);
+        preview.addEventListener("click", () => showPreview(name));
+        fileActions.append(preview);
+      }
+      item.append(description, fileActions);
+      return item;
+    }
+
+    async function refreshFiles() {
+      const requestedVersion = ++listVersion;
+      try {
+        const response = await fetch("/api/files", { cache: "no-store" });
+        if (!response.ok) throw new Error("Could not load files");
+        const files = await response.json();
+        if (requestedVersion !== listVersion) return;
+        const snapshot = JSON.stringify(files);
+        if (snapshot !== shownFiles) {
+          elements["shared-files"].replaceChildren(...files.map(renderFile));
+          shownFiles = snapshot;
+        }
+        elements["file-feedback"].textContent = files.length
+          ? ""
+          : "共享目录为空。点「新建」或「上传文件」添加内容。";
+      } catch {
+        if (requestedVersion === listVersion) {
+          elements["file-feedback"].textContent = "读取共享目录失败，请点「刷新」。";
+        }
+      }
+    }
+
+    async function upload(name, body, contentType) {
+      const response = await fetch(fileUrl("/api/files", name), {
+        method: "POST",
+        headers: { "Content-Type": contentType },
+        body,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "上传失败，请稍后重试。");
+      return result.name;
+    }
+
+    async function showPreview(name) {
+      const requestedVersion = ++previewVersion;
+      const panel = elements["preview-panel"];
+      const content = elements["preview-content"];
+      const feedback = elements["preview-feedback"];
+      panel.hidden = false;
+      content.value = "";
+      elements["preview-name"].textContent = name;
+      elements["copy-content"].disabled = true;
+      feedback.textContent = "正在读取…";
+      panel.scrollIntoView({ block: "nearest" });
+      try {
+        const response = await fetch(fileUrl("/api/download", name), { cache: "no-store" });
+        if (!response.ok) throw new Error("Could not read the file");
+        const text = await response.text();
+        if (requestedVersion !== previewVersion) return;
+        content.value = text;
+        elements["copy-content"].disabled = false;
+        feedback.textContent = "";
+      } catch {
+        if (requestedVersion === previewVersion) feedback.textContent = "读取失败，请重新打开文件。";
+      }
+    }
+
+    elements["copy-content"].addEventListener("click", async () => {
+      const content = elements["preview-content"];
+      const feedback = elements["preview-feedback"];
+      if (window.isSecureContext && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(content.value);
+          feedback.textContent = "内容已复制。";
+          return;
+        } catch {
+          // Keep the ordinary HTTP copy option available.
+        }
+      }
+      content.focus({ preventScroll: true });
+      content.select();
+      content.setSelectionRange(0, content.value.length);
+      try {
+        if (document.execCommand("copy")) {
+          feedback.textContent = "内容已复制。";
+          return;
+        }
+      } catch {
+        // Leave the text selected for the phone's Copy menu.
+      }
+      feedback.textContent = "已全选。请用手机的「复制」菜单。";
+    });
+
+    elements["new-note"].addEventListener("click", () => {
+      elements["note-panel"].hidden = false;
+      elements["note-content"].focus();
+    });
+    elements["cancel-note"].addEventListener("click", () => {
+      elements["note-panel"].hidden = true;
+      elements["new-note"].focus();
+    });
+    elements["close-preview"].addEventListener("click", () => {
+      previewVersion += 1;
+      elements["preview-panel"].hidden = true;
+    });
+    elements["note-form"].addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const content = elements["note-content"].value;
+      const feedback = elements["note-feedback"];
+      if (!content.trim()) {
+        feedback.textContent = "先粘贴要保存的内容。";
+        return;
+      }
+      elements["save-note"].disabled = true;
+      feedback.textContent = "正在保存…";
+      try {
+        const name = await upload(elements["note-name"].value, content, "text/plain; charset=utf-8");
+        elements["note-form"].reset();
+        elements["note-panel"].hidden = true;
+        feedback.textContent = "";
+        elements.status.textContent = "已保存 " + name;
+        elements["new-note"].focus();
+        await refreshFiles();
+      } catch (error) {
+        feedback.textContent = error.message || "保存失败。";
+      } finally {
+        elements["save-note"].disabled = false;
+      }
+    });
+
+    elements["upload-files"].addEventListener("click", () => elements["file-picker"].click());
+    elements["file-picker"].addEventListener("change", async (event) => {
+      const files = Array.from(event.target.files);
+      event.target.value = "";
+      if (!files.length) return;
+      const button = elements["upload-files"];
+      button.disabled = true;
+      let savedCount = 0;
+      try {
+        for (const file of files) {
+          elements.status.textContent = "正在上传 " + file.name + "…";
+          await upload(file.name, file, "application/octet-stream");
+          savedCount += 1;
+        }
+        elements.status.textContent = "已上传 " + savedCount + " 个文件。";
+      } catch (error) {
+        elements.status.textContent = "已上传 " + savedCount + " 个文件。" + error.message;
+      } finally {
+        button.disabled = false;
+        await refreshFiles();
+      }
+    });
+    elements["refresh-files"].addEventListener("click", refreshFiles);
+    window.addEventListener("focus", refreshFiles);
+    window.setInterval(() => { if (!document.hidden) refreshFiles(); }, REFRESH_INTERVAL_MS);
+    refreshFiles();
+  </script>
+</body>
+</html>

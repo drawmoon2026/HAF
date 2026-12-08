@@ -1,5 +1,6 @@
 """HAF 主控和原独立启动入口挂载同一组业务处理器。"""
 from fastapi.testclient import TestClient
+from fastapi import routing
 
 from biz_center.api import knowledge, task_progress, tasks
 from master import knowledge as legacy_knowledge
@@ -7,9 +8,12 @@ from master import server, task_progress as legacy_progress
 
 
 def test_master_mounts_business_routes_once():
+    resolve_routes = getattr(routing, "iter_route_contexts", iter)
+    mounted_routes = list(resolve_routes(server.app.routes))
     for router in (knowledge.router, task_progress.router, tasks.router):
-        for route in router.routes:
-            matches = [r.endpoint for r in server.app.routes if r.path == route.path and r.methods == route.methods]
+        for route in resolve_routes(router.routes):
+            matches = [r.endpoint for r in mounted_routes
+                       if r.path == route.path and getattr(r, "methods", None) == route.methods]
             assert matches == [route.endpoint]
     assert legacy_knowledge.app is knowledge.app
     assert legacy_progress.app is task_progress.app

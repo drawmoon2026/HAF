@@ -66,6 +66,12 @@
       "requiredSections": ["非目标", "验收"]
     },
     {
+      "name": "外部采集与操控",
+      "prefix": "capture_center/",
+      "spec": "capture_center/DESIGN.md",
+      "requiredSections": ["非目标", "验收"]
+    },
+    {
       "name": "学习与示教中心",
       "prefix": "learning_center/",
       "spec": "learning_center/DESIGN.md",

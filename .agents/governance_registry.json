@@ -102,10 +102,10 @@
       "requiredSections": ["场景判定和坐标旁路", "验收"]
     },
     {
-      "name": "监控感知信息层模块",
+      "name": "监控感知基石模块",
       "prefix": "biz_center/perception/",
-      "spec": "biz_center/INTERACTION_DESIGN.md",
-      "requiredSections": ["非目标", "模块边界", "验收"]
+      "spec": "biz_center/perception/DESIGN.md",
+      "requiredSections": ["非目标", "零 SQLite", "点阵分割字模引擎", "六大监控域", "验收"]
     },
     {
       "name": "决策交互能力层模块",
@@ -118,6 +118,12 @@
       "prefix": "biz_center/campaigns/",
       "spec": "biz_center/INTERACTION_DESIGN.md",
       "requiredSections": ["非目标", "模块边界", "验收"]
+    },
+    {
+      "name": "师门20环子业务包",
+      "prefix": "biz_center/campaigns/shimen/",
+      "spec": "biz_center/campaigns/shimen/DESIGN.md",
+      "requiredSections": ["非目标", "多源状态权重", "分步文字逻辑", "预留扩展子业务", "验收"]
     },
     {
       "name": "数字孪生与知识库存储模块",

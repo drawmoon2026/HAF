@@ -15,7 +15,7 @@
 改动以下任何目录前，必须先读对应规则与控制文档：
 
 - **工程代码规范（全仓库命名/类型/分层/异常/I/O/性能/测试硬标准）**：[工程代码规范](CODING_STANDARDS.md)
-- **核心监控与决策交互（`perception/` · `capabilities/` · `campaigns/`）**：[业务中心代码规则](biz_center/AGENTS.md) · [监控与决策交互控制文档](biz_center/INTERACTION_DESIGN.md) · [游戏逻辑规则](biz_center/GAME_RULES.md) · [场景 CELL 与架构总览](biz_center/ARCHITECTURE.md)
+- **核心监控与决策交互（`perception/` · `capabilities/` · `campaigns/`）**：[业务中心代码规则](biz_center/AGENTS.md) · [监控基石专项蓝图](biz_center/perception/DESIGN.md) · [监控与决策交互控制文档](biz_center/INTERACTION_DESIGN.md) · [师门子业务控制蓝图](biz_center/campaigns/shimen/DESIGN.md) · [游戏逻辑规则](biz_center/GAME_RULES.md) · [场景 CELL 与架构总览](biz_center/ARCHITECTURE.md)
 - **视觉资产、配置与可观测性**：[视觉资产与配置规范](biz_center/config/DESIGN.md) · [日志与输出标准控制文档](biz_center/OBSERVABILITY_DESIGN.md)
 - **指挥中心（Dashboard / API / 调度）**：[指挥中心局部规则](biz_center/dashboard/AGENTS.md) · [指挥中心控制文档](biz_center/dashboard/DESIGN.md)
 - **操控层（显示采集与远程输入）**：[操控层架构](rdp_center/ARCHITECTURE.md) · [外部采集与键鼠控制文档](capture_center/DESIGN.md)

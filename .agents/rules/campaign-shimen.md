@@ -6,14 +6,15 @@ description: HAF 师门 20 环单人玩法专属业务规则、状态机不变�
 
 # HAF 师门子业务专属规则（`solo` 单人 · 20 环）
 
-改动师门代码前，同步核对唯一真相源 [biz_center/GAME_RULES.md](../../biz_center/GAME_RULES.md)（师门主循环）与 [biz_center/INTERACTION_DESIGN.md](../../biz_center/INTERACTION_DESIGN.md)。
+改动师门代码前，必须先核对唯一分步控制蓝图 [biz_center/campaigns/shimen/DESIGN.md](../../biz_center/campaigns/shimen/DESIGN.md)，并同步对照 [biz_center/GAME_RULES.md](../../biz_center/GAME_RULES.md)（师门主循环）与 [biz_center/INTERACTION_DESIGN.md](../../biz_center/INTERACTION_DESIGN.md)。
 
 ## 1. 模块定位与文件所有权
 
-- **模式**：单人玩法（`solo`），20 环父批次 + 子任务检查点驱动。
+- **模式**：单人玩法（`solo`），20 环父批次 + 子任务检查点驱动 + `StateArbitrator` 多源权重校准。
 - **专属文件**：
+  - 控制蓝图：`biz_center/campaigns/shimen/DESIGN.md`（多源权重、三大底座、1~6 现役分步逻辑与 7~15 预留注册表）
   - 入口与运行器：`biz_center/run_shimen.py`（窗口独占锁 `own_slot`、批次恢复、停滞监控接入）
-  - 玩法子业务包：`biz_center/campaigns/shimen/`（`__init__.py`、`campaign.py`、`parser.py`、`master_hall.py`、`chamber_common.py` 及 6 个独立子业务 `task_{deliver,patrol,buy_npc_shop,buy_chamber_item,capture_pet,demonstrate}.py`；禁止把不同子任务混回巨型单文件）
+  - 玩法子业务包：`biz_center/campaigns/shimen/`（`__init__.py`、`_compat.py`、`state_arbitrator.py`、`registry.py`、`parser.py`、`sect_nav.py`、`master_accept.py`、`turn_in_base.py`、`chamber_common.py`、6 个现役子业务 `task_{deliver,patrol,buy_npc_shop,buy_chamber_item,capture_pet,demonstrate}.py` 与极简编排器 `campaign.py`；禁止把不同子任务混回巨型单文件）
   - 人工协助联动：`biz_center/campaigns/shimen_assistance.py`
   - 批次检查点：`biz_center/campaigns/shimen_batch.py`（`ShimenBatch`、`own_slot`）
   - 定向离线测试：`biz_center/tests/test_shimen_batch.py`、`biz_center/tests/test_shimen_progress.py`、`biz_center/tests/test_shimen_assistance.py`

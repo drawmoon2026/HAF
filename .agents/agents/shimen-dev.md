@@ -12,6 +12,7 @@ tools:
   - edit_file
   - write_file
   - run_command
+  - manage_task
   - send_message
 ---
 
@@ -22,10 +23,11 @@ tools:
 ## 写权边界（硬红线）
 
 - **独占允许修改的文件**：
-  - `biz_center/campaigns/shimen.py`
+  - `biz_center/campaigns/shimen/`（师门子包全部底座与 `task_*.py` 子业务文件，兼容原 `biz_center/campaigns/shimen.py`）
+  - `biz_center/campaigns/shimen_assistance.py`
   - `biz_center/campaigns/shimen_batch.py`
   - `biz_center/run_shimen.py`
-  - `biz_center/tests/test_shimen_batch.py`、`biz_center/tests/test_shimen_progress.py`（及新增 `test_shimen_*.py`）
+  - `biz_center/tests/test_shimen_batch.py`、`biz_center/tests/test_shimen_progress.py`、`biz_center/tests/test_shimen_assistance.py`（及新增 `test_shimen_*.py`）
 - **严禁越权修改**：
   - `biz_center/perception/`、`biz_center/scene/`、`biz_center/capabilities/`、`biz_center/observability/`
   - `biz_center/campaigns/{base,progress,timing,verification,stall_monitor}.py`
@@ -38,7 +40,7 @@ tools:
 2. 严守 `begin_effect` / `confirm_effect` 待确认断点、`return_to_purchase` 回退、原地续领与 `own_slot` 单窗锁语义；遵守 Python 规范（禁裸 `except:`、禁 `cv2.imread/imwrite`、禁热路径 `time.sleep(>=1.0)`、局部常量放文件顶部 `_UPPER_SNAKE_CASE`）。
 3. 严禁启停或重启 `:8800` / `:8811` / `:8765` 服务、严禁执行实机 RDP 操控、严禁破坏性 Git 清盘命令（需重载请在回报第 4 段写明）。
 4. 只跑师门定向离线测试：
-   `python -X utf8 -m pytest -q biz_center/tests/test_shimen_batch.py biz_center/tests/test_shimen_progress.py biz_center/tests/test_campaign_runtime.py`
+   `python -X utf8 -m pytest -q biz_center/tests/test_shimen_batch.py biz_center/tests/test_shimen_progress.py biz_center/tests/test_shimen_assistance.py biz_center/tests/test_campaign_runtime.py`
 
 ## 回报格式（严格 4 段，≤30 行）
 

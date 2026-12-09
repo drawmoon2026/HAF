@@ -29,10 +29,10 @@ HAF 存在 4 个独立嵌套 `.git` 仓：`HAF/.git`（顶层仓）、`biz_cente
 | :--- | :--- | :--- | :--- |
 | **主窗口（总指挥）** | 用户唯一交互入口 | `DESIGN.md`、`biz_center/constants.py`、`.agents/` | 判 L1/L2/L3、先写规划确认、分配目录写权、审批框架需求、跑全量回归与服务重载 |
 | **`code-researcher`** | 内置 `research`（`flash` / `inherit`，只读） | **无写权**（全仓可读） | 查调用链、翻 `runs/` 日志、审 Diff 与根因排查；随时可并行 |
-| **`biz-framework-dev`** | 静态角色 `biz-framework-dev`（或 `define_subagent`，`inherit`） | `biz_center/perception/`、`scene/`、`capabilities/`、`observability/`、公共 `config/`、`campaigns/{base,progress,timing,verification,stall_monitor}.py` | 维护横向公共能力与**单人/多人模式公共底座**（未来组队/跟队/队长队员同步统一沉淀于此） |
+| **`biz-framework-dev`** | 静态角色 `biz-framework-dev`（或 `define_subagent`，`inherit`） | `biz_center/perception/`、`scene/`、`capabilities/`、`observability/`、`store/`、`tools/`、公共 `config/`、`campaigns/{base,progress,timing,verification,stall_monitor}.py` | 维护横向公共能力与**单人/多人模式公共底座**（未来组队/跟队/队长队员同步统一沉淀于此） |
 | **`<玩法>-dev`（如 `shimen-dev`）** | 正式玩法专职子代理（`inherit`）；孵化期新玩法暂用 `campaign-dev` | **仅限本玩法独占白名单**：如师门 `campaigns/shimen*.py`、`run_shimen.py`、`tests/test_shimen*.py` | 负责具体玩法剧本（单人：师门/山河画境；多人：抓鬼/铃铛）；**严禁越权改底座**，缺公共能力向主窗口提需求单 |
 | **`biz-ops-dev`** | 静态角色 `biz-ops-dev`（`inherit`） | `biz_center/dashboard/`、`biz_center/api/`、`biz_center/control.py`、`master/server.py` | 仅改 `biz_center/dashboard/`，严禁碰根旧副本 `dashboard/` |
-| **`aux-dev`** | 静态角色 `aux-dev`（`inherit` / `flash`） | 每次仅授权 `learning_center/` 或 `rdp_center/` 或 `map_parser/` 之一 | 严格隔离对应子仓，严禁触碰 `biz_center/` 运行态 |
+| **`aux-dev`** | 静态角色 `aux-dev`（`inherit` / `flash`） | 每次仅授权 `learning_center/` 或 `rdp_center/` 或 `capture_center/` 或 `map_parser/` 之一 | 严格隔离对应子仓，严禁触碰 `biz_center/` 运行态 |
 
 ## 2.1 新玩法扩展标准（方案 B，适用 `≤20` 个主力玩法）
 

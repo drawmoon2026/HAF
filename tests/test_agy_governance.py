@@ -99,7 +99,12 @@ def test_hooks_json_and_registry_specs_are_valid():
         content = spec.read_text(encoding="utf-8")
         for section in mod.get("requiredSections") or []:
             assert section in content, f"{mod['spec']} 缺少章节 {section!r}"
-    for core_prefix in ("biz_center/perception/", "biz_center/capabilities/", "biz_center/campaigns/"):
+    for core_prefix in (
+        "biz_center/perception/",
+        "biz_center/capabilities/",
+        "biz_center/campaigns/",
+        "biz_center/store/",
+    ):
         assert core_prefix in seen_prefixes, f"核心业务目录 {core_prefix} 未纳入 protectedModules 硬门禁"
 
 
@@ -305,6 +310,8 @@ def test_pre_tool_use_blocks_forbidden_write_prefixes():
         "runs/stray.png",
         "biz_center/runs/dialog_snapshots/receipt.png",
         "biz_center/runs/tracker_snapshots/item.png",
+        "map_parser/biz_center/data/twins.db",
+        "tools/biz_center/data/twins.db",
     ):
         res = _run_hook(
             {
@@ -349,20 +356,29 @@ def test_workspace_rules_have_valid_agy_frontmatter():
         assert isinstance(meta.get("description"), str) and len(meta["description"].strip()) >= 10
         if trigger == "glob":
             assert isinstance(meta.get("globs"), str) and meta["globs"].strip()
+            for part in [p.strip() for p in meta["globs"].split(",") if p.strip()]:
+                assert part.startswith("**/"), (
+                    f"{filename} 的 glob {part!r} 必须以 **/ 开头以匹配 AGY 绝对路径规则"
+                )
         assert body.strip()
 
 
 def test_workspace_workflows_exist():
+    skills_dir = AGENTS_DIR / "skills"
     workflows_dir = AGENTS_DIR / "workflows"
-    for filename in ("plan-and-execute.md", "code-standards-audit.md"):
-        path = workflows_dir / filename
-        assert path.is_file(), f"缺少官方工作流文件: {path}"
-        text = path.read_text(encoding="utf-8")
-        assert text.startswith("---\n"), f"{filename} 缺少 YAML frontmatter"
+    for name in ("plan-and-execute", "code-standards-audit"):
+        skill_path = skills_dir / name / "SKILL.md"
+        assert skill_path.is_file(), f"缺少迁移后的官方工作流技能文件: {skill_path}"
+        text = skill_path.read_text(encoding="utf-8")
+        assert text.startswith("---\n"), f"{skill_path} 缺少 YAML frontmatter"
         _, fm, body = text.split("---", 2)
         meta = yaml.safe_load(fm)
-        assert isinstance(meta, dict) and isinstance(meta.get("description"), str) and meta["description"].strip()
+        assert isinstance(meta, dict) and meta.get("name") == name
+        assert isinstance(meta.get("description"), str) and meta["description"].strip()
         assert "## Step 1" in body
+        assert not (workflows_dir / f"{name}.md").exists(), (
+            f"已废弃旧 workflow {name}.md 应归档为 .md.bak，避免与 Skill 重复"
+        )
 
 
 def test_post_tool_use_enforces_ast_code_standards(tmp_path):
@@ -432,6 +448,22 @@ def test_post_tool_use_enforces_ast_code_standards(tmp_path):
     assert "可变容器" in res.get("overwriteResult", "")
     assert "UPPER_SNAKE_CASE" in res.get("overwriteResult", "")
     assert "公开常量数超限" in res.get("overwriteResult", "")
+
+    # 7) perception 反向导入 capabilities/campaigns -> 实时拦截
+    perc_dir = tmp_path / "biz_center" / "perception"
+    perc_dir.mkdir(parents=True)
+    bad_perc_py = perc_dir / "bad_layer.py"
+    bad_perc_py.write_text("from biz_center.capabilities.scene_interact import TargetInteractor\n", encoding="utf-8")
+    res = _run_post(bad_perc_py)
+    assert "禁止反向导入" in res.get("overwriteResult", "")
+
+    # 8) capabilities / campaigns 热路径 time.sleep(>=1.0) -> 实时拦截
+    cap_dir = tmp_path / "biz_center" / "capabilities"
+    cap_dir.mkdir(parents=True)
+    bad_sleep_py = cap_dir / "bad_sleep.py"
+    bad_sleep_py.write_text("import time\ndef click_btn():\n    time.sleep(1.2)\n", encoding="utf-8")
+    res = _run_post(bad_sleep_py)
+    assert "长盲等" in res.get("overwriteResult", "")
 
 
 def test_stop_hook_blocks_violations_and_avoids_loop(tmp_path):
@@ -674,6 +706,7 @@ def test_subagent_orchestration_and_static_agents_valid():
         assert meta.get("subagent") is True
         assert meta.get("mainAgent") is expected_main
         assert isinstance(meta.get("tools"), list) and len(meta["tools"]) >= 3
+        assert "manage_task" in meta["tools"], f"{agent_name} 应包含 manage_task 工具以支持后台命令跟进"
         assert body.strip()
 
     py_rule = (AGENTS_DIR / "rules" / "python-standards.md").read_text(encoding="utf-8")
@@ -690,12 +723,15 @@ def test_shimen_campaign_rule_agent_and_templates_valid():
 
     shimen_agent = (AGENTS_DIR / "agents" / "shimen-dev.md").read_text(encoding="utf-8")
     assert "biz_center/campaigns/shimen.py" in shimen_agent
+    assert "biz_center/campaigns/shimen_assistance.py" in shimen_agent
     assert "biz_center/run_shimen.py" in shimen_agent
     assert "solo" in shimen_agent and "biz-framework-dev" in shimen_agent
 
     tpl_root = AGENTS_DIR / "skills" / "subagent-orchestration" / "resources"
     rule_tpl = (tpl_root / "CAMPAIGN_RULE_TEMPLATE.md").read_text(encoding="utf-8")
     agent_tpl = (tpl_root / "CAMPAIGN_AGENT_TEMPLATE.md").read_text(encoding="utf-8")
+    assert "**/biz_center/campaigns/<campaign_slug>*.py" in rule_tpl
+    assert "manage_task" in agent_tpl
     for tpl in (rule_tpl, agent_tpl):
         assert "<campaign_slug>" in tpl
         assert "solo" in tpl and "party" in tpl

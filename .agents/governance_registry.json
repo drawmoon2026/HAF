@@ -38,17 +38,23 @@
     {
       "prefix": "biz_center/runs/tracker_snapshots/",
       "reason": "全局 tracker_snapshots/ 已废弃；快照必须经 biz_center/observability/snapshots.py 写入当前批次 snapshots/"
+    },
+    {
+      "prefix": "map_parser/biz_center/",
+      "reason": "禁止在子目录内误建嵌套 biz_center/data/ 数据库副本；唯一业务状态库为根目录 biz_center/data/twins.db"
     }
   ],
   "exemptFilenames": [
     "DESIGN.md",
     "INTERACTION_DESIGN.md",
     "OBSERVABILITY_DESIGN.md",
+    "REFACTOR_DESIGN.md",
     "CODING_STANDARDS.md",
     "AGENTS.md",
     "ARCHITECTURE.md",
     "GAME_RULES.md",
     "OUTPUT_SPEC.md",
+    "PARSER_SPEC.md",
     "README.md",
     "SKILL.md"
   ],
@@ -112,6 +118,12 @@
       "prefix": "biz_center/campaigns/",
       "spec": "biz_center/INTERACTION_DESIGN.md",
       "requiredSections": ["非目标", "模块边界", "验收"]
+    },
+    {
+      "name": "数字孪生与知识库存储模块",
+      "prefix": "biz_center/store/",
+      "spec": "biz_center/ARCHITECTURE.md",
+      "requiredSections": ["验收"]
     },
     {
       "name": "操控层底座",

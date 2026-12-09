@@ -12,6 +12,7 @@ tools:
   - edit_file
   - write_file
   - run_command
+  - manage_task
   - send_message
 ---
 
@@ -26,7 +27,7 @@ tools:
   - `biz_center/scene/`（场景判定与 CELL 地图）
   - `biz_center/capabilities/`（寻路、交互、战斗、补给，以及单人/多人模式通用组队与多窗协同能力）
   - `biz_center/campaigns/{base,progress,timing,verification,stall_monitor}.py`（玩法公共底座）
-  - `biz_center/observability/`、公共 `biz_center/config/` 与对应离线单测
+  - `biz_center/observability/`、`biz_center/store/`、`biz_center/tools/`、公共 `biz_center/config/` 与对应离线单测
 - **禁止直接修改**：
   - 具体玩法专属文件（如 `campaigns/shimen*.py` 或其他玩法包，除非主窗口明确授权联动）
   - 共享契约文件：`biz_center/constants.py`、各模块 `DESIGN.md` / `INTERACTION_DESIGN.md`、`.agents/`（如需变动请在回报第 4 段列出建议，由主窗口统一落盘）

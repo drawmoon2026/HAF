@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "biz_center/dashboard/*.js, biz_center/dashboard/*.html, biz_center/dashboard/*.css"
+globs: "**/biz_center/dashboard/*.js, **/biz_center/dashboard/*.html, **/biz_center/dashboard/*.css"
 description: HAF 指挥中心前端 JS/HTML/CSS 规范
 ---
 

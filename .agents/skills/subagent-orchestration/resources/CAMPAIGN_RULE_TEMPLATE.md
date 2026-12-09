@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "biz_center/campaigns/<campaign_slug>*.py, biz_center/campaigns/<campaign_slug>/**/*.py, biz_center/run_<campaign_slug>.py, biz_center/tests/test_<campaign_slug>*.py"
+globs: "**/biz_center/campaigns/<campaign_slug>*.py, **/biz_center/campaigns/<campaign_slug>/**/*.py, **/biz_center/run_<campaign_slug>.py, **/biz_center/tests/test_<campaign_slug>*.py"
 description: HAF <玩法中文名>（<solo/party>）玩法专属业务规则、状态机不变量与定向验收红线
 ---
 

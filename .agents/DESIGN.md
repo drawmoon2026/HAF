@@ -1,6 +1,6 @@
 # HAF Google AGY 官方治理体系控制文档（.agents/DESIGN.md）
 
-> **状态**：`Active（G1–G6 已落地并全量验收）` · **最后更新**：2026-12-07 · **受控目录**：`.agents/`、`AGENTS.md`、`CODING_STANDARDS.md`
+> **状态**：`Active（G1–G7 已落地并全量验收）` · **最后更新**：2026-12-09 · **受控目录**：`.agents/`、`AGENTS.md`、`CODING_STANDARDS.md`
 
 ## 1. 定位与非目标（Scope & Non-Goals）
 
@@ -9,7 +9,7 @@
   - 不改动任何游戏业务运行时逻辑与目录结构（不重构现有 `campaigns/shimen*.py`，不新建抓鬼/山河画境/铃铛业务代码）。
   - 不强依赖未安装的第三方外部工具（如 `ruff` / `flake8`）：默认基于 Python 标准库 `ast` 实现 `<30ms` 零依赖实时检查；仅当系统 `PATH` 已装 `ruff` 时作为可选增强，绝不因缺包阻断开发。
   - 不突破 AGY 官方上下文预算（单规则文件 `<24,000` 字节，全库 `always_on` 规则合计 `<20,000` tokens）。
-  - **本轮暂缓项（待多玩法全面铺开后再按 L2 演进）**：不实现 `PreToolUse` 会话级目录租约硬锁，不编写 `run_workflow` 多玩法批量巡检脚本。
+  - **本轮暂缓项（待多玩法全面铺开后再按 L2 演进）**：不触碰离线训练目录 `training/`（当前聚焦 `biz_center` 业务研发及其运行数据/录制素材纯净度）；暂不实现 `PreToolUse` 会话级目录租约硬锁，暂不编写 `run_workflow` 多玩法批量巡检脚本。
 
 ## 2. 模块边界与目录契约（Google AGY 官方标准布局）
 
@@ -136,11 +136,15 @@ HAF 存在 4 个独立嵌套 Git 仓（根仓 `HAF/.git`、核心仓 `biz_center
 | **[G5]** `PreToolUse (run_command)` 拦截 `git reset --hard` / `git checkout -- .` / `git clean -fd` 等破坏性清盘命令，放行正常命令 | `tests/test_agy_governance.py::test_pre_tool_use_blocks_destructive_git_commands` |
 | **[G5]** `subagent-orchestration` Skill 与 `.agents/agents/*.md` 存在且 frontmatter 合法（实机执行 `agy agents` 验证发现） | `tests/test_agy_governance.py::test_subagent_orchestration_and_static_agents_valid` |
 | **[G6]** 师门按需规则 `.agents/rules/campaign-shimen.md`、师门专职子代理 `.agents/agents/shimen-dev.md` 及两份新玩法复制模板结构合法 | `tests/test_agy_governance.py::test_shimen_campaign_rule_agent_and_templates_valid` |
+| **[G7]** 全部 `trigger: glob` 规则与新玩法模板均携带 `**/` 前缀（匹配 AGY 1.5.26 绝对路径匹配器），师门规则/子代理纳入 `shimen_assistance.py`，Python/YAML 规则写入 `HitBox [x, y, w, h]` 区域化交互与数据驱动范围红线 | `tests/test_agy_governance.py::test_workspace_rules_have_valid_agy_frontmatter`、`test_shimen_campaign_rule_agent_and_templates_valid` |
+| **[G7]** `guard.py` 优先解析 `HAF_PYTHON` / `D:\pyenv\venvs\haf` 执行 YAML 离线资源 `pytest`，并对 `biz_center/`、`capture_center/`、`rdp_center/`、`learning_center/`、`map_parser/` 全覆盖 `py_compile` | `tests/test_agy_governance.py::test_post_tool_use_checks_python_and_js_syntax` |
+| **[G7]** `guard.py` 实时 AST 补齐 `biz_center` 两大防回潮红线（`perception/` 禁反向导入 `capabilities/campaigns`、`capabilities/` 与 `campaigns/` 禁 `time.sleep(>=1.0)`），并拦截子目录误写 `*/biz_center/data/`（保证 `twins.db` 与 `runs/` 数据源唯一纯净） | `tests/test_agy_governance.py::test_post_tool_use_enforces_ast_code_standards`、`test_pre_tool_use_blocks_forbidden_write_prefixes` |
+| **[G7]** `biz_center/store/` 与 `capture_center/` 补齐 `governance_registry.json` / `AGENTS.md` / 子代理写权归属，5 个静态子代理补齐 `manage_task` 工具，旧 `.agents/workflows/*.md` 升级迁移为原生 Skills（`.md.bak` 归档保留） | `tests/test_agy_governance.py::test_hooks_json_and_registry_specs_are_valid`、`test_subagent_orchestration_and_static_agents_valid`、`test_workspace_workflows_exist` |
 | 既有全套治理门禁、AST 规范测试与离线资源测试全绿 | `tests/test_agy_governance.py`、`biz_center/tests/test_code_standards.py`、`biz_center/tests/test_offline_resources.py` |
 
 ## 6. 演进状态（已落地 vs 暂缓）
 
-- **已落地（Implemented，G1–G6）**：
+- **已落地（Implemented，G1–G7）**：
   - [x] 分层 `AGENTS.md`（4 份）与 5 个 `.agents/skills/*/SKILL.md`
   - [x] `.agents/governance_registry.json` 与 `PreToolUse` 禁改/受控模块拦截 + `PostToolUse` 语法与 YAML 门禁
   - [x] `biz_center/constants.py`（31 个跨模块公共常量）与三层作用域规范 [CODING_STANDARDS.md](CODING_STANDARDS.md)
@@ -156,6 +160,11 @@ HAF 存在 4 个独立嵌套 Git 仓（根仓 `HAF/.git`、核心仓 `biz_center
   - [x] **G6.2 师门专职子代理**：已新增 `.agents/agents/shimen-dev.md`（写死师门独占白名单、`solo` 模式、禁越权改底座与 4 段精简回报）
   - [x] **G6.3 新玩法标准复制模板**：已新增 `.agents/skills/subagent-orchestration/resources/{CAMPAIGN_RULE_TEMPLATE,CAMPAIGN_AGENT_TEMPLATE}.md` 并同步 `subagent-orchestration/SKILL.md` 方案 B 扩展流程
   - [x] **G6.4 治理单测与索引同步**：已补全 `tests/test_agy_governance.py` G6 校验用例、同步根 `AGENTS.md` 索引并通过全量 37 项离线验收
+  - [x] **G7.1 修复 `biz_center` 按需规则 `glob` 失效、补入区域化交互红线与师门文件清单**：已为 `frontend-standards.md`、`config-yaml-standards.md`、`campaign-shimen.md` 及 `CAMPAIGN_RULE_TEMPLATE.md` 补齐 `**/` 前缀；在 `python-standards.md`、`config-yaml-standards.md` 与 `CODING_STANDARDS.md` 正式固化 `HitBox [x, y, w, h]` 区域点击与 NPC 默认周围半径 `5` 格（数据驱动可覆盖）规范；将 `shimen_assistance.py` / `test_shimen_assistance.py` 纳入师门规则与 `shimen-dev.md`，并在 `test_agy_governance.py` 增加 `**/` 硬断言
+  - [x] **G7.2 修复 `haf` 虚拟环境 `pytest` 与 Hook 解释器解析**：已在 `D:\pyenv\venvs\haf` 安装 `pytest 9.2.0`；`guard.py` 跑 YAML 离线资源校验时优先解析 `HAF_PYTHON` / `D:\pyenv\venvs\haf\Scripts\python.exe`，实测通过 `d:\Python313` 触发 `guard.py` 零报错
+  - [x] **G7.3 收口 `biz_center` 全目录受控边界与数据防串库**：已将 `biz_center/store/` 纳入 `governance_registry.json` 与 `biz-framework-dev` 写权，补齐 `exemptFilenames`（`REFACTOR_DESIGN.md`、`PARSER_SPEC.md`），将 `capture_center/DESIGN.md` 编入根 `AGENTS.md` 索引与 `aux-dev` 可授权目录，扩展 `py_compile` 至全辅助目录，拦截 `*/biz_center/data/` 嵌套误写并将历史脏目录 `map_parser/biz_center` 安全归档至 `archive/legacy-20261209/`
+  - [x] **G7.4 实时 AST 门禁补齐 `biz_center` 核心防回潮检查 & 子代理/Skills 升级**：`guard.py` 已实时拦截 `perception/` 反向导入 `capabilities/campaigns` 及 `capabilities/`、`campaigns/` 热路径 `time.sleep(>=1.0)`；5 个 `.agents/agents/*.md` 补齐 `manage_task` 工具；旧 `.agents/workflows/*.md` 已按 AGY `1.5.26` 规范迁移为 `.agents/skills/{plan-and-execute,code-standards-audit}/SKILL.md`（原文件 `.md.bak` 归档）
 - **暂缓（Planned / 后续按需演进）**：
+  - [ ] 离线训练目录 `training/` 治理与评测门禁（待后续正式启动模型训练时再接入）
   - [ ] `PreToolUse` 会话级目录租约硬锁（等同时开发 2~3 个并行玩法时按需开启）
   - [ ] 基于 `run_workflow` 的多玩法兼容性批量巡检脚本（等抓鬼 / 山河画境 / 铃铛落地后补充）

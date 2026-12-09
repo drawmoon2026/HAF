@@ -32,6 +32,16 @@ from typing import Any, Dict, Final, Optional
 
 AGENTS_DIR: Final[Path] = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY_PATH: Final[Path] = AGENTS_DIR / "governance_registry.json"
+_DEFAULT_HAF_VENV_PYTHON: Final[Path] = Path(r"D:\pyenv\venvs\haf\Scripts\python.exe")
+_PY_COMPILE_PREFIXES: Final[tuple[str, ...]] = (
+    "biz_center/",
+    "learning_center/",
+    "capture_center/",
+    "rdp_center/",
+    "map_parser/",
+    "master/",
+    ".agents/hooks/",
+)
 
 _UPPER_SNAKE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _SNAKE_CASE_RE: Final[re.Pattern[str]] = re.compile(r"^_?[a-z][a-z0-9_]*$")
@@ -85,6 +95,15 @@ _DESTRUCTIVE_GIT_PATTERNS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
 
 def _load_registry(path: Path = DEFAULT_REGISTRY_PATH) -> Dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _resolve_pytest_python() -> str:
+    env_py = (os.environ.get("HAF_PYTHON") or "").strip()
+    if env_py and Path(env_py).is_file():
+        return str(Path(env_py))
+    if _DEFAULT_HAF_VENV_PYTHON.is_file():
+        return str(_DEFAULT_HAF_VENV_PYTHON)
+    return sys.executable
 
 
 def _resolve_workspace_root(payload: Dict[str, Any]) -> Path:
@@ -237,7 +256,15 @@ def handle_pre_tool_use(payload: Dict[str, Any], registry: Dict[str, Any]) -> Di
                 ),
             }
 
-    # 1b. 硬拦截禁止散落写入目录前缀
+    # 1b. 硬拦截禁止散落写入目录前缀与子目录误建嵌套 biz_center/data/
+    if "/biz_center/data/" in rel_lower:
+        return {
+            "decision": "deny",
+            "reason": (
+                f"[AGY 治理拦截] 禁止在子目录内误建嵌套业务状态库目录（目标：`{rel}`）。"
+                "唯一业务状态库路径为根目录 `biz_center/data/twins.db`。"
+            ),
+        }
     for item in registry.get("forbiddenWritePrefixes") or []:
         prefix = str(item["prefix"]).rstrip("/") + "/"
         if rel_lower.startswith(prefix.lower()):
@@ -349,6 +376,8 @@ def _check_python_code_standards(target: Path, rel: str) -> list[str]:
     violations: list[str] = []
     doc_ids = _collect_docstring_node_ids(tree)
     check_tpl_paths = rel_lower not in _TEMPLATE_PATH_EXEMPT
+    is_perception_mod = rel_lower.startswith("biz_center/perception/")
+    is_hot_path_mod = rel_lower.startswith(("biz_center/capabilities/", "biz_center/campaigns/"))
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ExceptHandler) and node.type is None:
@@ -372,6 +401,34 @@ def _check_python_code_standards(target: Path, rel: str) -> list[str]:
             and ("config/ui/" in node.value or "config/anchors/" in node.value)
         ):
             violations.append(f"L{node.lineno}: 禁止硬编码视觉模板路径，请通过 get_template_registry() 按模板 ID 获取")
+        elif is_perception_mod and isinstance(node, ast.ImportFrom) and node.module and (
+            "biz_center.capabilities" in node.module or "biz_center.campaigns" in node.module
+        ):
+            violations.append(
+                f"L{node.lineno}: perception 监控层禁止反向导入 {node.module}（须保持监控只读单向分层）"
+            )
+        elif is_perception_mod and isinstance(node, ast.Import) and any(
+            "biz_center.capabilities" in alias.name or "biz_center.campaigns" in alias.name
+            for alias in node.names
+        ):
+            violations.append(
+                f"L{node.lineno}: perception 监控层禁止反向导入 capabilities/ 或 campaigns/ 业务层"
+            )
+        elif (
+            is_hot_path_mod
+            and isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "sleep"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, (int, float))
+            and not isinstance(node.args[0].value, bool)
+            and float(node.args[0].value) >= 1.0
+        ):
+            violations.append(
+                f"L{node.lineno}: 交互/玩法热路径禁止 time.sleep({node.args[0].value}) 长盲等（>=1.0s），"
+                "请改用监控快照事件等待或短阶梯轮询"
+            )
 
     is_constants_mod = rel_lower == "biz_center/constants.py"
     public_constants_count = 0
@@ -431,12 +488,7 @@ def handle_post_tool_use(payload: Dict[str, Any], registry: Dict[str, Any]) -> D
     rel_lower = rel.lower()
 
     # 1. Python 语法快速校验 + 实时 AST 代码规范拦截
-    if rel_lower.endswith(".py") and (
-        rel_lower.startswith("biz_center/")
-        or rel_lower.startswith("learning_center/")
-        or rel_lower.startswith("master/")
-        or rel_lower.startswith(".agents/hooks/")
-    ):
+    if rel_lower.endswith(".py") and rel_lower.startswith(_PY_COMPILE_PREFIXES):
         err = _run_check([sys.executable, "-m", "py_compile", str(target)], cwd=root, timeout=5)
         if err:
             return {"overwriteResult": f"[AGY PostToolUse Python 语法校验失败] {rel}:\n{err}"}
@@ -458,7 +510,7 @@ def handle_post_tool_use(payload: Dict[str, Any], registry: Dict[str, Any]) -> D
         test_file = root / "biz_center" / "tests" / "test_offline_resources.py"
         if test_file.is_file():
             err = _run_check(
-                [sys.executable, "-m", "pytest", "-q", str(test_file)],
+                [_resolve_pytest_python(), "-X", "utf8", "-m", "pytest", "-q", str(test_file)],
                 cwd=root,
                 timeout=15,
             )

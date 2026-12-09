@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "biz_center/campaigns/shimen*.py, biz_center/run_shimen.py, biz_center/tests/test_shimen*.py"
+globs: "**/biz_center/campaigns/shimen*.py, **/biz_center/campaigns/shimen/**/*.py, **/biz_center/run_shimen.py, **/biz_center/tests/test_shimen*.py"
 description: HAF 师门 20 环单人玩法专属业务规则、状态机不变量与定向验收红线
 ---
 
@@ -13,9 +13,10 @@ description: HAF 师门 20 环单人玩法专属业务规则、状态机不变�
 - **模式**：单人玩法（`solo`），20 环父批次 + 子任务检查点驱动。
 - **专属文件**：
   - 入口与运行器：`biz_center/run_shimen.py`（窗口独占锁 `own_slot`、批次恢复、停滞监控接入）
-  - 玩法状态机：`biz_center/campaigns/shimen.py`（`ShimenCampaign`、`parse_shimen_quest`）
+  - 玩法子业务包：`biz_center/campaigns/shimen/`（`__init__.py`、`campaign.py`、`parser.py`、`master_hall.py`、`chamber_common.py` 及 6 个独立子业务 `task_{deliver,patrol,buy_npc_shop,buy_chamber_item,capture_pet,demonstrate}.py`；禁止把不同子任务混回巨型单文件）
+  - 人工协助联动：`biz_center/campaigns/shimen_assistance.py`
   - 批次检查点：`biz_center/campaigns/shimen_batch.py`（`ShimenBatch`、`own_slot`）
-  - 定向离线测试：`biz_center/tests/test_shimen_batch.py`、`biz_center/tests/test_shimen_progress.py`
+  - 定向离线测试：`biz_center/tests/test_shimen_batch.py`、`biz_center/tests/test_shimen_progress.py`、`biz_center/tests/test_shimen_assistance.py`
 - **禁止越权改框架**：严禁在师门任务中顺手修改 `biz_center/perception/`、`scene/`、`capabilities/`、`campaigns/{base,progress,timing,verification,stall_monitor}.py` 与 `biz_center/constants.py`；缺少底层能力时先向主窗口提框架需求单。
 
 ## 2. 六类子任务与任务解析红线
@@ -36,7 +37,7 @@ description: HAF 师门 20 环单人玩法专属业务规则、状态机不变�
 ## 4. 必跑师门定向离线验收
 
 ```powershell
-python -X utf8 -m pytest -q biz_center/tests/test_shimen_batch.py biz_center/tests/test_shimen_progress.py biz_center/tests/test_campaign_runtime.py
+python -X utf8 -m pytest -q biz_center/tests/test_shimen_batch.py biz_center/tests/test_shimen_progress.py biz_center/tests/test_shimen_assistance.py biz_center/tests/test_campaign_runtime.py
 ```
 
 若本次同时涉及师门相关 YAML 或视觉模板变更，加跑 `biz_center/tests/test_offline_resources.py`。

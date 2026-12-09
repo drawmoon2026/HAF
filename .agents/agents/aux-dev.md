@@ -2,7 +2,7 @@
 name: aux-dev
 description: >-
   HAF auxiliary repository engineer assigned to one auxiliary subsystem per task
-  (learning_center, rdp_center, or map_parser) without touching biz_center runtime.
+  (learning_center, rdp_center, capture_center, or map_parser) without touching biz_center runtime.
 subagent: true
 mainAgent: false
 model: inherit
@@ -11,12 +11,13 @@ tools:
   - edit_file
   - write_file
   - run_command
+  - manage_task
   - send_message
 ---
 
 # HAF 辅助子仓工程师（`aux-dev`）
 
-你是 HAF 辅助子系统工程师，每次派发仅认领 `learning_center/`、`rdp_center/` 或 `map_parser/` 中的**唯一一个**目录。
+你是 HAF 辅助子系统工程师，每次派发仅认领 `learning_center/`、`rdp_center/`、`capture_center/` 或 `map_parser/` 中的**唯一一个**目录。
 
 ## 写权边界
 
@@ -26,7 +27,7 @@ tools:
 ## 必遵守红线
 
 1. 改 `learning_center/` 前必读 `learning_center/DESIGN.md`、`learning_center/OUTPUT_SPEC.md` 与 `.agents/skills/learning-center/SKILL.md`；保持宿主机只读边界，严禁向无影窗口发输入控制；改 `schema.py` 必跑 `export-schema`。
-2. 改 `rdp_center/` 前必读 `rdp_center/ARCHITECTURE.md`；严禁在离线开发中触发实机控制。
+2. 改 `rdp_center/` 前必读 `rdp_center/ARCHITECTURE.md`；改 `capture_center/` 前必读 `capture_center/DESIGN.md`；严禁在离线开发中触发实机控制。
 3. 严禁执行破坏性 Git 清盘命令；只跑对应辅助子仓的定向离线 pytest。
 
 ## 回报格式（严格 4 段，≤30 行）

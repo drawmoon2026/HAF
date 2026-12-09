@@ -1,6 +1,6 @@
 ---
 trigger: glob
-globs: "biz_center/config/*.yaml"
+globs: "**/biz_center/config/*.yaml, **/biz_center/config/*.yml"
 description: HAF YAML 配置与视觉资产规范
 ---
 
@@ -18,6 +18,7 @@ description: HAF YAML 配置与视觉资产规范
 - `biz_center/config/ui/` 与 `biz_center/config/anchors/` 下的所有 PNG 文件必须在 `biz_center/config/ui_templates.yaml` 中登记；模板 ID 统一 `^[a-z0-9]+(?:_[a-z0-9]+)+$`。
 - `biz_center/config/items_51x51/` 下的物品图标必须严格保持 `51x51` 尺寸并在 `catalog.yaml` 中登记。
 - 键名统一 `snake_case`，保留原有注释与幂等结构，禁止大面积重排导致无意义 diff。
+- **区域框优先与数据驱动标定**：UI 按钮、页签与可点控件优先声明为 4 元矩形框 `[x, y, w, h]`（避免 2 元单点容错不足）；NPC 周围可交互范围默认按半径 `5` 格标定，拿到实机/导表数据后以配置数据为准，严禁在业务 `.py` 中写死坐标或像素偏移。
 
 ## 3. 必跑离线校验
 

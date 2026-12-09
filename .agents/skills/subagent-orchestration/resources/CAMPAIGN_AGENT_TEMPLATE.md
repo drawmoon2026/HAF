@@ -12,6 +12,7 @@ tools:
   - edit_file
   - write_file
   - run_command
+  - manage_task
   - send_message
 ---
 

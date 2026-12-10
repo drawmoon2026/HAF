@@ -133,3 +133,17 @@ def test_hdmi_hid_http_server_health_machines_frame_and_batch_loopback(monkeypat
         server.shutdown()
         server.server_close()
         th.join(timeout=2)
+
+
+def test_vision_hot_reconfigure_slot_and_crop_rect():
+    cap = _StubCapture(320, 240)
+    vision = HdmiFrameVision(cap, roi=None, enable_cursor_and_anchor=False)
+    assert cap.current is not None
+    # Before ROI calibration: slot crop returns full frame
+    assert vision.crop_slot(cap.current, "pc04-main").shape == (240, 320, 3)
+
+    # Hot-reconfigure ROI without restarting capture
+    vision.configure_slot(roi=(40, 50, 120, 90))
+    assert vision.crop_slot(cap.current, "pc04-main").shape == (90, 120, 3)
+    # Arbitrary clamped rectangle crop
+    assert vision.crop_rect(cap.current, (280, 200, 100, 100)).shape == (40, 40, 3)

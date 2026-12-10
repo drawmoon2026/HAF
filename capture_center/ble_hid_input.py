@@ -59,6 +59,11 @@ class BleHidUnavailable(RuntimeError):
 class CursorOutsideBounds(BleHidUnavailable):
     """Raised when the observed HDMI cursor does not land inside the requested HitBox."""
 
+    def __init__(self, reason: str = "cursor_not_inside", servo: list[dict[str, Any]] | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.servo = servo or []
+
 
 class BleHidInputController:
     """Execute ordered coordinate/keyboard batches over BLE HID with visual cursor servo feedback."""
@@ -85,6 +90,26 @@ class BleHidInputController:
             "coordinates": False,
             "reason": "Input status is being checked",
         }
+
+    def configure_slot(self, *, roi: Sequence[int] | None) -> None:
+        """Thread-safely update the active game slot ROI after :8800 calibration."""
+        with self.lock:
+            self.roi = tuple(int(v) for v in roi) if roi is not None else None
+
+    def release_all(self) -> dict[str, Any]:
+        """Best-effort release of any held BLE HID keys/buttons on emergency stop or manual takeover."""
+        if not self.lock.acquire(timeout=0.5):
+            return {"ok": False, "reason": "busy"}
+        try:
+            with self.open_dongle() as dongle:
+                release_fn = getattr(dongle, "release_all", None)
+                if callable(release_fn):
+                    release_fn()
+                return {"ok": True}
+        except (OSError, RuntimeError, ValueError):
+            return {"ok": False}
+        finally:
+            self.lock.release()
 
     def check_host(self, dongle: Any, *, require_encryption: bool = True) -> None:
         hosts = [host.address.casefold() for host in dongle.hosts() if host.connected]
@@ -146,6 +171,7 @@ class BleHidInputController:
             "text",
             "scroll",
             "wait",
+            "release_all",
         }
         pointer_actions = {"move", "hover", "click", "click_in_bounds", "click_current_if_inside", "drag"}
         for action, count in actions:
@@ -188,8 +214,14 @@ class BleHidInputController:
                 self.check_host(dongle, require_encryption=executed == 0)
                 try:
                     report = self.execute_action(dongle, action, batch.slot_id, previous_move_xy)
-                except CursorOutsideBounds:
-                    return {"ok": False, "reason": "cursor_not_inside", "executed": executed}
+                except CursorOutsideBounds as outside:
+                    combined_servo = [*servo_reports, *outside.servo]
+                    return {
+                        "ok": False,
+                        "reason": outside.reason,
+                        "executed": executed,
+                        **({"servo": combined_servo} if combined_servo else {}),
+                    }
                 if action.type == "move":
                     if report is not None and "final_cmd_xy" in report:
                         left_px, top_px = self.roi[:2] if batch.slot_id and self.roi else (0, 0)
@@ -274,6 +306,11 @@ class BleHidInputController:
         if action.type == "scroll":
             dongle.wheel(int(math.copysign(max(1, round(abs(action.delta) / 120)), action.delta)))
             return None
+        if action.type == "release_all":
+            release_fn = getattr(dongle, "release_all", None)
+            if callable(release_fn):
+                release_fn()
+            return None
         return None
 
     def confirm_rectangle(
@@ -352,7 +389,19 @@ class BleHidInputController:
                 previous_error_px = error_px
             if cursor_xy is None or self.landing_error(action, cursor_xy, target_xy) > tolerance_px:
                 if action.type == "click_in_bounds":
-                    raise CursorOutsideBounds()
+                    left_px, top_px = self.roi[:2] if slot_id and self.roi else (0, 0)
+                    failed_servo = [
+                        {
+                            "converged": False,
+                            "final_cmd_xy": [command_xy[0] - left_px, command_xy[1] - top_px],
+                            "final_cursor_xy": (
+                                [cursor_xy[0] - left_px, cursor_xy[1] - top_px]
+                                if cursor_xy is not None
+                                else None
+                            ),
+                        }
+                    ]
+                    raise CursorOutsideBounds("cursor_outside_click_area", servo=failed_servo)
                 raise BleHidUnavailable(
                     f"Cursor landing could not be verified: target={target_xy}, observed={cursor_xy}"
                 )

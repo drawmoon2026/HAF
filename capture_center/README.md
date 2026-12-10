@@ -1,29 +1,21 @@
 # Capture Center
 
-在接有采集设备的 Windows 电脑上运行。使用已安装 HAF 依赖的 Python 环境，以及支持 DirectShow 的 FFmpeg。启动参数显式指定 FFmpeg 文件。
+`capture_center` 提供 HDMI DirectShow 视频采集与 AirHand 蓝牙 HID 键鼠驱动，生产环境已作为 **`provider: hdmi_hid`** 直接挂载进 `:8800` 统一设备控制面（`rdp_center`），无需再单独常驻 `:8810` 服务或手工传 `--roi`。
+
+## 1. 正式运行入口（`:8800` 统一控制面）
+
+1. 在宿主机设置 `HAF_FFMPEG_PATH`（或在 `rdp_center/config/machines.yaml` 的 `pc-04` 填写 `ffmpeg_path`），启动 `rdp_center`（`http://127.0.0.1:8800`）；
+2. 在 `:8800` 页面找到 `04 号 · HDMI + 蓝牙键鼠 (pc-04)`，点击 **「连接」** → 打开 **「实时盯屏」** → 点击 **「定位固化」**（自动识别标题栏并固化 `1024×768` 游戏窗口 ROI 至 `machines.yaml`）；
+3. 需要断开采集卡调节驱动色彩属性页时，在 `:8800` 点击 **「断开」** 即刻释放采集卡与串口；
+4. 业务与任务调度入口仍为 `http://127.0.0.1:8765/dashboard`，与 `rdp`、`wuying` 设备完全同构。
+
+## 2. 离线硬件诊断 CLI（测帧率 / 枚举采集卡 / 独立排障）
 
 ```powershell
 $ffmpeg = 'D:\Tools\FFmpeg\bin\ffmpeg.exe'  # 替换为实际路径
-python -m capture_center.cli --ffmpeg $ffmpeg list-devices
-python -m capture_center.cli --ffmpeg $ffmpeg probe --device 'UGREEN 25854' --seconds 30
-python -m capture_center.cli --ffmpeg $ffmpeg serve --device 'UGREEN 25854' --machine-id pc-01 --slot-id pc01-main
+D:\pyenv\venvs\haf\Scripts\python.exe -m capture_center.cli --ffmpeg $ffmpeg list-devices
+D:\pyenv\venvs\haf\Scripts\python.exe -m capture_center.cli --ffmpeg $ffmpeg probe --device 'UGREEN 25854' --seconds 30
 ```
-
-本机 04 使用 `capture_center\start-local.bat` 同时启动 HDMI 和 Airhand。通用入口为 `capture_center\start-server.bat`，通过环境变量 `CAPTURE_HID_SERIAL` 和 `CAPTURE_HID_HOST` 分别绑定 USB 序列号与已配对目标的 BLE 地址。启用时使用 `airhand==0.1.7`。桌面坐标以完整 HDMI 帧为基准，传入 ROI 后槽位坐标以该区域为基准。桌面光标可通过 `CAPTURE_CURSOR_TEMPLATE` 和 `CAPTURE_CURSOR_MASK` 配置。业务角色绑定另行执行。
-
-名称重复时，`--device` 使用设备列表输出的 `id`。游戏只占整个采集画面的一部分时，给 `serve` 传入 `--roi X Y WIDTH HEIGHT`，使用实测的游戏区域。目标和槽位需与业务账号的配置对应。
-
-Windows 批处理入口可以从任意工作目录启动。第一个参数为 FFmpeg 的绝对路径，后面可带四个 ROI 参数。
-
-```powershell
-.\capture_center\start-server.bat $ffmpeg
-```
-
-默认使用 `UGREEN 25854`、`pc-01`、`pc01-main` 和端口 `8810`。可在当前终端通过 `CAPTURE_DEVICE`、`CAPTURE_MACHINE_ID`、`CAPTURE_SLOT_ID` 和 `CAPTURE_PORT` 覆盖。用 `CAPTURE_PYTHON` 指定已安装 HAF 依赖的 Python 可执行文件。
-
-正式业务入口为 `http://127.0.0.1:8765/dashboard`。在 04 号设备上点击「确认当前登录角色」，按当前画面的角色身份复用原账号任务。识别时需要通过 `--roi` 指定游戏客户区，并让完整采集画面保留游戏标题栏。
-
-服务支持健康检查与取帧。用 Ctrl+C 关闭，释放采集设备。
 
 ### Airhand 串口诊断
 

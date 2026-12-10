@@ -74,12 +74,38 @@
     - `ble_dongle.py`：`AirhandBleDongle`、`BleDongleSession`（`0.1.6` 固件两位数请求 ID 循环补丁、串口长会话复用防 Reset、只读 `status()` 断连自愈、`CAPTURE_HID_TRACE` 耗时追踪）；
     - `frame_vision.py`：`HdmiFrameVision`（**按 `frame.sequence` 单帧缓存 `1920×1080 NV12 -> BGR` 解码图像**，消除同帧重复全屏转码；封装 `crop_slot`、`find_cursor`、`wait_for_cursor`、`window_matches_roi`）；
     - `ble_hid_input.py`：`BleHidInputController`、`BleHidUnavailable`、`CursorOutsideBounds`、`normalize_ble_hid_key`（修复 `1024/768` 右/下开区间端点误判越界、保留 `move(precise=True)` 收敛 `command_xy` 支持近距纠偏、补齐 X11/RDP → `airhand.KEYS` 键名归一表；`input.py` 保留薄重导出兼容）；
-    - `http_server.py`：`HdmiHidHttpServer`、`create_hdmi_hid_server`（新增 `GET /api/machines` 标准机器列表接口，支持完整离线 HTTP 集成单测）；
-    - `cli.py`（瘦身至 `<130` 行）：支持 `--config` YAML 配置与环境变量，正式运行环境统一收口至 `D:\pyenv\venvs\haf\Scripts\python.exe`（内置 `airhand==0.1.7`），摆脱 `%TEMP%` 易失路径依赖；
-  - **业务适配与前端展示（`biz_center/`）**：
-    - 新建标准模块 `biz_center/api/hdmi_hid_device.py`（`HdmiHidControlClient`、`HdmiHidFrameReader`、`DEFAULT_HDMI_MACHINE_ID`、`DEFAULT_HDMI_SLOT_ID`、`DEFAULT_HDMI_CAPTURE_URL`，复用持久连接池并接入零 SQLite V2 `TelemetryService`；原 `external_capture.py` 收缩为模块级透明别名兼容既有单测桩）；
-    - `biz_center/dashboard/task-progress.js` DOM 属性与变量从 `data-external04-* / externalPreview` 统一规范为 `data-hdmi-* / hdmiPreview`；`task_progress.py` 退游等接口按 `dispatch_blocker(device_health())` 动态放行已就绪的 `hdmi_hid` 设备；`start-biz-capture.bat` 移除遗留的 `capture_center\biz-telemetry.sqlite3` 参数。
-- **验收映射**：
-  - `capture_center/tests/test_input.py`（`1024/768` 贴边矩形框点击、`precise=True` 衔接框点击纠偏、键名别名归一）
-  - `capture_center/tests/test_server_and_vision.py`（NV12 同序号解码缓存、窗口锚点校验、光标定位及 `/api/health` + `/api/machines` + `/frame` + `/batch` HTTP 完整闭环）
-  - `biz_center/tests/test_dashboard_shimen_control.py`（`hdmi_hid_device`、`provider="hdmi_hid"`、零 SQLite 监控兼容与键鼠就绪态动态放行）
+    - `http_server.py`：`HdmiHidHttpServer`、`create_hdmi_hid_server`（支持离线 HTTP 集成单测与单卡独立调试）；
+    - `cli.py`：支持 `--config` YAML 配置与环境变量，正式运行环境统一收口至 `D:\pyenv\venvs\haf\Scripts\python.exe`（内置 `airhand==0.1.7`），摆脱 `%TEMP%` 易失路径依赖。
+
+### 8. 方案 A 并入 `:8800` 统一设备控制面驱动层契约（L2 `Active / 已落地` · 2026-12-10）
+
+#### 8.1 定位收敛与模块职责边界
+- **定位变更**：生产链路统一收口至 `:8800`（见 [操控层架构 §8](../rdp_center/ARCHITECTURE.md#8-hdmi_hid-进程内直嵌网关架构与接口契约方案-a--l2-draft--待人工确认--2026-12-10)），`capture_center/` 收敛为 **纯 Python 硬件驱动库 + 离线硬件诊断探针 CLI**：
+  - **允许**：被 `rdp_center/core/hdmi_hid.py` 在 `:8800` 进程内直接 `import` 调用；通过 `python -m capture_center.cli` 执行离线采集卡枚举（`list-devices`）、30s 帧率/抖动探针（`probe`）及单卡排障调试（`serve`）。
+  - **禁止**：反向导入 `biz_center` 任何模块；在业务生产启动流中强制要求先手工启动 `:8810` 或手填 `--roi X Y 1024 768`。
+
+#### 8.2 驱动接口扩展与返回码对齐契约
+1. **运行时 `SlotSpec` 热注入（`HdmiFrameVision.configure_slot` & `BleHidInputController.configure_slot`）**：
+   - `HdmiFrameVision.configure_slot(*, roi: Sequence[int] | None, anchor_spec: AnchorSpec | None = None, cursor_spec: CursorServoSpec | None = None)`：
+     - 线程安全更新当前 `roi`、`anchor_spec` 与游戏光标匹配器 `MultiCursorMatcher`，无需重启 FFmpeg 采集子进程即可使 `:8800 /calibrate` 标定结果立即生效；
+     - 支持 `crop_rect(frame, rect_xywh)` 任意桌面子区域裁剪，满足 `:8800` `get_frame_bgr(..., roi=...)` 与全屏取帧双重需求。
+   - `BleHidInputController.configure_slot(*, roi: Sequence[int] | None)`：在 `self.lock` 保护下热更新槽位 `roi`。
+2. **失败原因码与 `:8800 ClusterManager` 100% 对齐**：
+   - `click_current_if_inside` 观测光标不在目标矩形框内 → 返回 `{"ok": False, "reason": "cursor_not_inside", "executed": executed}`；
+   - `click_in_bounds` 微调后落点误差仍大于 `tolerance_px` → 返回 `{"ok": False, "reason": "cursor_outside_click_area", "executed": executed, "servo": servo_reports}`（与 `ClusterManager.execute_batch` 既有返回码完全一致）；
+   - `move(precise=True)` / `click` / `drag` 无法定位可信光标起点或蓝牙主机未连接/未加密 → 抛出 `BleHidUnavailable`（由 `:8800` 统一映射为 `409 InputBlocked`，严禁触发客户端重放）。
+3. **安全释放接口（`BleHidInputController.release_all()`）**：
+   - 供 `:8800` 全局急停、开启人工接管及 WebSocket 盯屏断开时调用；若串口与 BLE 连接在线则下发全键/鼠标按键释放（离线时静默返回 `{"ok": False}`，不抛未捕获异常）。
+4. **单动作与桌面级人工接管兼容**：
+   - 支持 `release_all` 动作项及 `slot_id=None` 全桌面坐标点击/移动/拖拽（当配置了 `desktop_cursor_template/mask` 或光标位于游戏客户区内时完成闭环定位）。
+
+#### 8.3 验收清单 ↔ 离线测试映射
+| 验收项 | 对应离线测试 |
+| :--- | :--- |
+| `HdmiFrameVision.configure_slot` 与 `crop_rect` 在不重启采集流下热切换 `ROI / anchor / cursor` | `capture_center/tests/test_server_and_vision.py::test_vision_hot_reconfigure_slot_and_crop_rect` |
+| `click_in_bounds` 超容差返回 `cursor_outside_click_area`、`click_current_if_inside` 框外返回 `cursor_not_inside`、`release_all` 安全释放 | `capture_center/tests/test_input.py::test_return_reason_alignment_and_release_all` |
+
+#### 8.4 已完成里程碑（2026-12-10）
+- [x] M1：完成 `frame_vision.py` 与 `ble_hid_input.py` 热标定、`crop_rect`、`release_all` 与原因码对齐，补齐上述 2 条驱动单测；
+- [x] M2：配合 `rdp_center` 落地 `HdmiHidGateway`；
+- [x] M3：更新 `start-biz-capture.bat` 默认连接 `http://127.0.0.1:8800`，同步 `capture_center/README.md` 运维说明。

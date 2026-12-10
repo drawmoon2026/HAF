@@ -165,3 +165,46 @@ def test_edge_touching_hitbox_and_precise_move_correction_and_key_aliases(monkey
     assert res["executed"] == 4
     assert len(dongle.clicks) == 1
     assert sent_keys == ["alt+g", "backspace"]
+
+
+def test_return_reason_alignment_and_release_all(monkeypatch):
+    from capture_center.ble_hid_input import BleHidInputController
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    dongle = Dongle()
+    released = []
+    dongle.release_all = lambda: released.append(True)
+
+    # 1) click_in_bounds exceeding tolerance returns cursor_outside_click_area (aligned with ClusterManager)
+    controller = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (200, 200),
+        lambda _: (500, 500),
+    )
+    out_bounds = controller.execute(
+        ActionBatchReq(
+            slot_id="pc04-main",
+            actions=[{"type": "click_in_bounds", "x": 100, "y": 100, "tolerance_px": 3}],
+        )
+    )
+    assert out_bounds["ok"] is False
+    assert out_bounds["reason"] == "cursor_outside_click_area"
+    assert out_bounds["servo"][0]["converged"] is False
+
+    # 2) click_current_if_inside outside rectangle returns cursor_not_inside
+    out_rect = controller.execute(
+        ActionBatchReq(
+            slot_id="pc04-main",
+            actions=[{"type": "click_current_if_inside", "x": 10, "y": 10, "end_x": 40, "end_y": 40}],
+        )
+    )
+    assert out_rect == {"ok": False, "reason": "cursor_not_inside", "executed": 0}
+
+    # 3) Hot-reconfigure ROI + release_all
+    controller.configure_slot(roi=(200, 150, 1024, 768))
+    assert controller.roi == (200, 150, 1024, 768)
+    assert controller.release_all() == {"ok": True}
+    assert released == [True]

@@ -4,7 +4,7 @@ title HAF - HDMI HID Telemetry (:8811 Zero-SQLite)
 cd /d "%~dp0" || exit /b 1
 
 if not defined HAF_CAPTURE_BIZ_PYTHON set "HAF_CAPTURE_BIZ_PYTHON=D:\pyenv\venvs\haf\Scripts\python.exe"
-if not defined HAF_CAPTURE_BIZ_URL set "HAF_CAPTURE_BIZ_URL=http://127.0.0.1:8810"
+if not defined HAF_CAPTURE_BIZ_URL set "HAF_CAPTURE_BIZ_URL=http://127.0.0.1:8800"
 if not defined HAF_CAPTURE_BIZ_ACCOUNT set "HAF_CAPTURE_BIZ_ACCOUNT=acc-01"
 
 if not exist "%HAF_CAPTURE_BIZ_PYTHON%" (

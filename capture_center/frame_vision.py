@@ -150,7 +150,17 @@ class HdmiFrameVision:
             crop = image[top_px : y_px + margin_px, left_px : x_px + margin_px]
             cursor = matcher.match_crop(crop, (left_px, top_px)) if matcher is not None else None
             if cursor is None and desktop_matcher is not None:
-                cursor = desktop_matcher.match_crop(crop, (left_px, top_px))
+                # 靠右/靠上窗边目标首跳可能短暂越出槽位 65~90px 变为系统白箭头，将局部白箭头搜索窗扩至 ±128px（绝不扫全桌面防任务栏误匹配）
+                d_left = max(0, x_px - 128)
+                d_top = max(0, y_px - 128)
+                d_right = min(image.shape[1], x_px + 128 + _CURSOR_CROP_EXTRA_MARGIN_PX)
+                d_bottom = min(image.shape[0], y_px + 128 + _CURSOR_CROP_EXTRA_MARGIN_PX)
+                cursor = desktop_matcher.match_crop(image[d_top:d_bottom, d_left:d_right], (d_left, d_top))
+            # 局部 ±64px 未命中时回退全 Slot 搜索（防止大跳变/指针加速导致首跳超 64px 误报丢光标）
+            # 注意：严禁在有 expected_xy 时回退全 1920x1080 桌面 desktop_matcher，否则桌面图标/任务栏白边会误匹配 hijacking 伺服。
+            if cursor is None and active_roi is not None and matcher is not None:
+                rx, ry, rw, rh = active_roi
+                cursor = matcher.match_crop(image[ry : ry + rh, rx : rx + rw], (rx, ry), used_local=False)
         else:
             cursor = None
             if active_roi is not None and matcher is not None:

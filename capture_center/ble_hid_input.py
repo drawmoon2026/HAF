@@ -95,6 +95,7 @@ class BleHidInputController:
         self.wait_for_cursor = wait_for_cursor
         self.motion = MotionEngine()
         self.lock = threading.Lock()
+        self._hid_cal_samples: list[tuple[tuple[int, int], tuple[int, int]]] = []
         self.last_health: dict[str, Any] = {
             "connected": False,
             "coordinates": False,
@@ -246,7 +247,7 @@ class BleHidInputController:
                         cmd_rel = report["final_cmd_xy"]
                         previous_move_xy = (int(left_px + cmd_rel[0]), int(top_px + cmd_rel[1]))
                     else:
-                        previous_move_xy = self.target_xy(action, batch.slot_id)
+                        previous_move_xy = self._predict_command_xy(self.target_xy(action, batch.slot_id))
                 else:
                     previous_move_xy = None
                 if report is not None:
@@ -329,7 +330,7 @@ class BleHidInputController:
                         "No trustworthy cursor position in HDMI frame",
                         reason="cursor_not_found",
                     )
-            hold_xy = previous_move_xy or cursor_xy
+            hold_xy = previous_move_xy or self._predict_command_xy(cursor_xy)
             dongle.hold(*self.to_fraction(hold_xy), round(action.hold_ms), button=action.button)
             return None
         if action.type in {"move", "hover", "click", "click_hitbox", "click_in_bounds", "drag"}:
@@ -377,8 +378,9 @@ class BleHidInputController:
             if adjusted_xy == command_xy:
                 break
             self.check_host(dongle, require_encryption=False)
-            self.send_path(dongle, cursor_xy, adjusted_xy)
+            prev_command_xy = command_xy
             command_xy = adjusted_xy
+            self.send_path(dongle, prev_command_xy, command_xy)
             cursor_xy = self.wait_for_cursor(center_xy)
             previous_error_px = error_px
         raise CursorOutsideBounds()
@@ -400,6 +402,52 @@ class BleHidInputController:
             max(0.0, min(1.0, desktop_xy[1] / (self.desktop_wh[1] - 1))),
         )
 
+    def _record_hid_sample(self, command_xy: tuple[int, int], cursor_xy: tuple[int, int]) -> None:
+        """Record a verified (command_xy -> observed cursor_xy) pair for linear HID pre-compensation."""
+        dx = cursor_xy[0] - command_xy[0]
+        dy = cursor_xy[1] - command_xy[1]
+        if abs(dx) > 160 or abs(dy) > 160:
+            return
+        bx, by = cursor_xy[0] // 48, cursor_xy[1] // 48
+        self._hid_cal_samples = [
+            pair for pair in self._hid_cal_samples
+            if (pair[1][0] // 48, pair[1][1] // 48) != (bx, by)
+        ]
+        self._hid_cal_samples.append((command_xy, cursor_xy))
+        if len(self._hid_cal_samples) > 16:
+            self._hid_cal_samples = self._hid_cal_samples[-16:]
+
+    @staticmethod
+    def _fit_axis(samples: list[tuple[int, int]], target: int, limit: int) -> int:
+        # samples: [(cmd, obs), ...]; fit cmd = a * obs + b
+        if not samples:
+            return target
+        obs_vals = [float(o) for _, o in samples]
+        cmd_vals = [float(c) for c, _ in samples]
+        mean_o = sum(obs_vals) / len(obs_vals)
+        mean_c = sum(cmd_vals) / len(cmd_vals)
+        if len(samples) >= 3 and (max(obs_vals) - min(obs_vals)) >= 120.0:
+            var_o = sum((o - mean_o) ** 2 for o in obs_vals)
+            if var_o > 1.0:
+                cov = sum((o - mean_o) * (c - mean_c) for o, c in zip(obs_vals, cmd_vals))
+                slope = max(0.85, min(1.15, cov / var_o))
+                intercept = mean_c - slope * mean_o
+                pred = slope * float(target) + intercept
+                if abs(pred - float(target)) <= 140.0:
+                    return max(0, min(limit - 1, int(round(pred))))
+        offset = max(-100.0, min(100.0, mean_c - mean_o))
+        return max(0, min(limit - 1, int(round(float(target) + offset))))
+
+    def _predict_command_xy(self, target_xy: tuple[int, int]) -> tuple[int, int]:
+        if not self._hid_cal_samples:
+            return target_xy
+        xs = [(c[0], o[0]) for c, o in self._hid_cal_samples]
+        ys = [(c[1], o[1]) for c, o in self._hid_cal_samples]
+        return (
+            self._fit_axis(xs, target_xy[0], self.desktop_wh[0]),
+            self._fit_axis(ys, target_xy[1], self.desktop_wh[1]),
+        )
+
     def move_pointer(self, dongle: Any, action: Any, slot_id: str | None) -> dict[str, Any] | None:
         start_xy = self.find_cursor()
         if start_xy is None:
@@ -412,8 +460,9 @@ class BleHidInputController:
             target_xy = ((hitbox_bounds[0] + hitbox_bounds[2]) // 2, (hitbox_bounds[1] + hitbox_bounds[3]) // 2)
         else:
             target_xy = self.target_xy(action, slot_id)
-        command_xy = target_xy
-        self.send_path(dongle, start_xy, command_xy)
+        command_xy = self._predict_command_xy(target_xy)
+        start_cmd_xy = self._predict_command_xy(start_xy)
+        self.send_path(dongle, start_cmd_xy, command_xy)
         if action.type == "hover":
             time.sleep(action.hold_ms / 1000.0)
         needs_verification = action.precise or action.type in {"click", "click_hitbox", "click_in_bounds", "drag"}
@@ -427,7 +476,7 @@ class BleHidInputController:
                 tolerance_px = min(10.0, float(action.tolerance_px or 4.0))
             max_iters = min(5, max(2, int(getattr(action, "max_iters", None) or 4)))
             cursor_xy = self.wait_for_cursor(target_xy)
-            previous_error_px: float = MAX_CURSOR_CORRECTION_PX + 1
+            previous_error_px: float = float("inf")
             iters_used = 0
 
             def _is_accepted(pos: tuple[int, int] | None) -> bool:
@@ -448,8 +497,9 @@ class BleHidInputController:
                 if adjusted_xy == command_xy:
                     break
                 self.check_host(dongle, require_encryption=False)
+                prev_command_xy = command_xy
                 command_xy = adjusted_xy
-                self.send_path(dongle, cursor_xy, command_xy)
+                self.send_path(dongle, prev_command_xy, command_xy)
                 cursor_xy = self.wait_for_cursor(target_xy)
                 previous_error_px = error_px
                 iters_used = idx + 1
@@ -507,6 +557,7 @@ class BleHidInputController:
             else:
                 dongle.hold(*self.to_fraction(command_xy), round(action.hold_ms), button=action.button)
         assert cursor_xy is not None
+        self._record_hid_sample(command_xy, cursor_xy)
         left_px, top_px = self.roi[:2] if slot_id and self.roi else (0, 0)
         return {
             "converged": True,
@@ -550,7 +601,7 @@ class BleHidInputController:
                 self.send_path(dongle, start_xy, command_xy)
                 cursor_xy = self.wait_for_cursor(target_xy)
                 initial_err = math.dist(cursor_xy, target_xy) if cursor_xy is not None else None
-                previous_error_px: float = MAX_CURSOR_CORRECTION_PX + 1
+                previous_error_px: float = float("inf")
                 iters = 0
                 for idx in range(max(1, int(max_iters))):
                     if cursor_xy is None:
@@ -562,8 +613,9 @@ class BleHidInputController:
                     if adjusted_xy == command_xy:
                         break
                     self.check_host(dongle, require_encryption=False)
+                    prev_command_xy = command_xy
                     command_xy = adjusted_xy
-                    self.send_path(dongle, cursor_xy, command_xy)
+                    self.send_path(dongle, prev_command_xy, command_xy)
                     cursor_xy = self.wait_for_cursor(target_xy)
                     previous_error_px = error_px
                     iters = idx + 1

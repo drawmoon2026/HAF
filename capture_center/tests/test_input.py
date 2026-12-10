@@ -121,3 +121,47 @@ def test_rectangle_click_rechecks_after_correcting_a_near_miss(monkeypatch):
     ])
     assert service.execute(batch)["ok"]
     assert dongle.clicks == [(0.55, 0.04, 150, "left")]
+
+
+def test_edge_touching_hitbox_and_precise_move_correction_and_key_aliases(monkeypatch):
+    from capture_center.ble_hid_input import BleHidInputController, normalize_ble_hid_key
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    dongle = Dongle()
+    sent_keys = []
+    dongle.key = lambda combo: sent_keys.append(combo)
+
+    # 1) Key alias normalization (X11/RDP -> AirHand BLE HID table)
+    assert normalize_ble_hid_key("Page_Up") == "pageup"
+    assert normalize_ble_hid_key("prior") == "pageup"
+    assert normalize_ble_hid_key("Back_Space") == "backspace"
+    assert normalize_ble_hid_key("LAlt+G") == "alt+g"
+
+    # 2) Right/bottom edge-touching HitBox (end_x == 1024, end_y == 768) + precise=True move near-miss recovery
+    # ROI is (100, 100, 1024, 768), so slot (1010, 160) -> HDMI frame (1110, 260).
+    # Move(precise=True) lands at HDMI (1110, 260); then click_current_if_inside checks slot [980, 150, 1024, 175]
+    # = HDMI [1080, 250, 1124, 275]: first wait_for_cursor observes near-miss HDMI (1110, 280) outside y<275,
+    # micro-corrects using preserved final_cmd_xy, second wait_for_cursor lands inside at HDMI (1102, 262)!
+    observed = iter([(1110, 260), (1110, 280), (1102, 262)])
+    controller = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (200, 200),
+        lambda _: next(observed),
+    )
+    batch = ActionBatchReq(
+        slot_id="pc04-main",
+        actions=[
+            {"type": "move", "x": 1010, "y": 160, "precise": True, "tolerance_px": 4},
+            {"type": "click_current_if_inside", "x": 980, "y": 150, "end_x": 1024, "end_y": 175, "hold_ms": 120},
+            {"type": "hotkey", "keys": ["LAlt", "G"]},
+            {"type": "key_press", "key": "Back_Space"},
+        ],
+    )
+    res = controller.execute(batch)
+    assert res["ok"] is True
+    assert res["executed"] == 4
+    assert len(dongle.clicks) == 1
+    assert sent_keys == ["alt+g", "backspace"]

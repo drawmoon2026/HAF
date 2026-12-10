@@ -55,3 +55,8 @@ description: HAF Python 代码级规范（变量/函数命名、常量作用域�
   - **对话框选项**：统一使用选项文字真实起点、长度与行高构成的矩形热区 `click_rect: [x, y, w, h]`。
   - **UI 按钮与面板页签**：统一使用控件矩形区域 `[x, y, w, h]` 进行点击与状态纹理判定，禁止靠单点上下像素硬判。
   - **任务追踪栏链接**：按高亮色连通域动态提取文字矩形框并结合手形光标入框点击，禁止写死固定行列像素偏移。
+
+## 6. 全局字段双向词典与因果水位线红线
+
+- **全局中英字段双向注册**：向 `progress_signal`、`response_sample`、`confirm_effect` 传入的任何中文关键字参数或 `evidence` 中文字典键，必须在 `biz_center/observability/glossary.py`（`CN_TO_EN_KEY` ↔ `EN_TO_CN_DISPLAY`）100% 双向对称注册，严禁落盘未注册野中文键。
+- **因果水位线读取与防投毒**：输入动作发令后复核状态优先经 `read_causal_snapshot(..., after_ts=issued_at)` / `observer.read_after` 消费 `snap.ts >= issued_at` 的因果新帧；运行期新采字模/图标严禁直写 `biz_center/config/`，必须经 `sample_review.stage_candidate_sample` 投递 `runs/staging_samples/` 待审。

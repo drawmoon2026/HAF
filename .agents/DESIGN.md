@@ -164,6 +164,7 @@ HAF 存在 4 个独立嵌套 Git 仓（根仓 `HAF/.git`、核心仓 `biz_center
   - [x] **G7.2 修复 `haf` 虚拟环境 `pytest` 与 Hook 解释器解析**：已在 `D:\pyenv\venvs\haf` 安装 `pytest 9.2.0`；`guard.py` 跑 YAML 离线资源校验时优先解析 `HAF_PYTHON` / `D:\pyenv\venvs\haf\Scripts\python.exe`，实测通过 `d:\Python313` 触发 `guard.py` 零报错
   - [x] **G7.3 收口 `biz_center` 全目录受控边界与数据防串库**：已将 `biz_center/store/` 纳入 `governance_registry.json` 与 `biz-framework-dev` 写权，补齐 `exemptFilenames`（`REFACTOR_DESIGN.md`、`PARSER_SPEC.md`），将 `capture_center/DESIGN.md` 编入根 `AGENTS.md` 索引与 `aux-dev` 可授权目录，扩展 `py_compile` 至全辅助目录，拦截 `*/biz_center/data/` 嵌套误写并将历史脏目录 `map_parser/biz_center` 安全归档至 `archive/legacy-20261209/`
   - [x] **G7.4 实时 AST 门禁补齐 `biz_center` 核心防回潮检查 & 子代理/Skills 升级**：`guard.py` 已实时拦截 `perception/` 反向导入 `capabilities/campaigns` 及 `capabilities/`、`campaigns/` 热路径 `time.sleep(>=1.0)`；5 个 `.agents/agents/*.md` 补齐 `manage_task` 工具；旧 `.agents/workflows/*.md` 已按 AGY `1.5.26` 规范迁移为 `.agents/skills/{plan-and-execute,code-standards-audit}/SKILL.md`（原文件 `.md.bak` 归档）
+  - [x] **G8 师门专项蓝图与监控基石专项蓝图双挂牌 + 全局字段词典 AST 硬门禁（2026-12-10）**：`governance_registry.json` 独立挂牌 `biz_center/campaigns/shimen/DESIGN.md`（1~15 类任务注册表、多源权重仲裁与三大底座组合架构）与 `biz_center/perception/DESIGN.md`（零 SQLite 内存/HTTP 总线、方式 A 明文样本防投毒审查、固定字距 DP 点阵字模引擎与六大监控域熟数据直出）；`test_code_standards.py` 新增 `observability/glossary.py` 142 中文键 ↔ 139 英文键双向对称与全仓中文信号键 100% 注册 AST 硬门禁
 - **暂缓（Planned / 后续按需演进）**：
   - [ ] 离线训练目录 `training/` 治理与评测门禁（待后续正式启动模型训练时再接入）
   - [ ] `PreToolUse` 会话级目录租约硬锁（等同时开发 2~3 个并行玩法时按需开启）

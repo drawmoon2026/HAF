@@ -1,10 +1,10 @@
 # Capture Center 控制文档
 
-> 状态 视频接口已落地，键鼠待实施 · 2026-12-09 · 受控目录 `capture_center/`
+> 状态 视频直采、AirHand 蓝牙键鼠与 `hdmi_hid` 模块化已落地（实机长跑/坐标精度待验收） · 2026-12-10 · 受控目录 `capture_center/`
 
 ## 1. 定位与非目标
 
-`capture_center` 是面向 `biz_center` 的操控后端，与现有 RDP、无影路径并列。它提供两个独立服务：视频服务向业务交付实时画面，键鼠服务接收业务指令并通过配置的后端向目标设备发送输入。对外用 `external` 表示外部视频源。首个交付是 FFmpeg 视频直采与诊断，随后实现键鼠服务。录像、会话文件、音频和业务决策在本模块职责之外。
+`capture_center` 是面向 `biz_center` 的物理采集与硬件键鼠操控后端，与现有 RDP、无影（`wuying`）路径并列。它提供两个独立服务：视频服务（HDMI 采集卡 DirectShow）向业务交付实时画面，键鼠服务（AirHand BLE HID）接收业务指令并通过蓝牙 HID 向目标设备发送输入。对外统一使用 **`hdmi_hid`** 作为通道标识（Provider，替代早期过渡期的 `external`）。录像、会话文件、音频和业务决策在本模块职责之外。
 
 ## 2. 模块边界与依赖
 
@@ -64,3 +64,22 @@
 - **验收**：离线模拟 Airhand 和光标观测，覆盖绑定错误主机、多点及延时顺序、ROI 映射、未知起点拒绝、途中断线不点击和视频可用。实机在 04 分别验收文字、可见轨迹、多个校准点落点、点击、滚轮、拔插重连和重新获取光标。
 - **桌面使用**：本机 `start-local.bat` 绑定 HDMI 和 Airhand，可选加载桌面光标模板。无 ROI 时以完整 HDMI 帧像素为坐标；配置 ROI 后，槽位坐标按该区域映射。设备绑定与业务角色确认独立。`capture_center/tests/test_input.py` 验证轨迹、ROI 映射、主机绑定及缺失光标时拒绝。
 - **师门运行器接入**：输入协议版本 2 支持同批按下与释放、悬停、边界点击、拖动、落点报告和动作后取帧。自动输入先复核游戏窗口锚点和 ROI。分支在 `capture_center/tests/test_input.py` 覆盖，04 实机可验证槽位帧和输入请求。完整师门批次仍待实机验收。
+
+### 7. HDMI + AirHand 蓝牙键鼠工程化整理与去 `external` 语义命名契约（L2 · 已落地 2026-12-10）
+
+- **去 `external` 全链路语义化命名规范**：
+  - **通道标识（Provider）**：废除含糊的 `provider="external"`，统一命名为 **`provider="hdmi_hid"`**（展示名：`HDMI + 蓝牙键鼠`，与 `rdp`、`wuying` 并列；前端过渡期兼容识别旧值）；
+  - **采集操控包（`capture_center/`）**：
+    - `hdmi_video.py`：`HdmiRawFrame`、`HdmiVideoCapture`、`list_dshow_video_devices`（`video.py` 保留薄重导出兼容）；
+    - `ble_dongle.py`：`AirhandBleDongle`、`BleDongleSession`（`0.1.6` 固件两位数请求 ID 循环补丁、串口长会话复用防 Reset、只读 `status()` 断连自愈、`CAPTURE_HID_TRACE` 耗时追踪）；
+    - `frame_vision.py`：`HdmiFrameVision`（**按 `frame.sequence` 单帧缓存 `1920×1080 NV12 -> BGR` 解码图像**，消除同帧重复全屏转码；封装 `crop_slot`、`find_cursor`、`wait_for_cursor`、`window_matches_roi`）；
+    - `ble_hid_input.py`：`BleHidInputController`、`BleHidUnavailable`、`CursorOutsideBounds`、`normalize_ble_hid_key`（修复 `1024/768` 右/下开区间端点误判越界、保留 `move(precise=True)` 收敛 `command_xy` 支持近距纠偏、补齐 X11/RDP → `airhand.KEYS` 键名归一表；`input.py` 保留薄重导出兼容）；
+    - `http_server.py`：`HdmiHidHttpServer`、`create_hdmi_hid_server`（新增 `GET /api/machines` 标准机器列表接口，支持完整离线 HTTP 集成单测）；
+    - `cli.py`（瘦身至 `<130` 行）：支持 `--config` YAML 配置与环境变量，正式运行环境统一收口至 `D:\pyenv\venvs\haf\Scripts\python.exe`（内置 `airhand==0.1.7`），摆脱 `%TEMP%` 易失路径依赖；
+  - **业务适配与前端展示（`biz_center/`）**：
+    - 新建标准模块 `biz_center/api/hdmi_hid_device.py`（`HdmiHidControlClient`、`HdmiHidFrameReader`、`DEFAULT_HDMI_MACHINE_ID`、`DEFAULT_HDMI_SLOT_ID`、`DEFAULT_HDMI_CAPTURE_URL`，复用持久连接池并接入零 SQLite V2 `TelemetryService`；原 `external_capture.py` 收缩为模块级透明别名兼容既有单测桩）；
+    - `biz_center/dashboard/task-progress.js` DOM 属性与变量从 `data-external04-* / externalPreview` 统一规范为 `data-hdmi-* / hdmiPreview`；`task_progress.py` 退游等接口按 `dispatch_blocker(device_health())` 动态放行已就绪的 `hdmi_hid` 设备；`start-biz-capture.bat` 移除遗留的 `capture_center\biz-telemetry.sqlite3` 参数。
+- **验收映射**：
+  - `capture_center/tests/test_input.py`（`1024/768` 贴边矩形框点击、`precise=True` 衔接框点击纠偏、键名别名归一）
+  - `capture_center/tests/test_server_and_vision.py`（NV12 同序号解码缓存、窗口锚点校验、光标定位及 `/api/health` + `/api/machines` + `/frame` + `/batch` HTTP 完整闭环）
+  - `biz_center/tests/test_dashboard_shimen_control.py`（`hdmi_hid_device`、`provider="hdmi_hid"`、零 SQLite 监控兼容与键鼠就绪态动态放行）

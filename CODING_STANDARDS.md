@@ -154,3 +154,5 @@ def send_give_click(frame_bgr: np.ndarray, click_xy: tuple[int, int], wait_sec: 
 1. **命名与结构**：单测命名为 `test_<模块或场景>_<预期行为>`，遵循 Arrange / Act / Assert，断言具体字段与原因码而非笼统 `assert res`。
 2. **纯离线与隔离**：单元测试不得依赖实时游戏窗口、外网或宿主机正式数据库；持久化测试统一使用 pytest `tmp_path`；涉及轮询/超时的单测必须 mock `time.sleep` / `time.monotonic`，确保单测毫秒级完成。
 3. **同步闭环与无测试不交付**：完成 L2/L3 改动后必须同步更新对应 `DESIGN.md` 第 6 节状态，并跑通全部相关离线回归测试后才可汇报完成；严禁跳过或弱化既有断言来凑绿灯。
+4. **全局中英字段词典闭环（`biz_center/observability/glossary.py`）**：所有传给 `progress_signal`、`response_sample`、`confirm_effect` 的中文信号键或 `evidence` 中文键，必须在 `glossary.py` 完成 `CN_TO_EN_KEY` ↔ `EN_TO_CN_DISPLAY` 100% 双向注册（由 `biz_center/tests/test_code_standards.py` AST 硬门禁强制校验）。
+5. **监控零 SQLite、因果水位线与样本防投毒**：监控实时快照走 `MemoryTelemetryBus` 与 `:8811` 内存接口（不再每帧写 SQLite）；动作后状态确认统一校验 `snap.ts >= issued_at`（`read_causal_snapshot`）；冷启动新采字模/图标只准落入 `biz_center/runs/staging_samples/` 经 `sample_review.py --approve` 审核晋升至 `biz_center/config/{glyphs,icons}/`。

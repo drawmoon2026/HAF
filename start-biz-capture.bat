@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-title HAF - Capture Telemetry
+title HAF - HDMI HID Telemetry (:8811 Zero-SQLite)
 cd /d "%~dp0" || exit /b 1
 
 if not defined HAF_CAPTURE_BIZ_PYTHON set "HAF_CAPTURE_BIZ_PYTHON=D:\pyenv\venvs\haf\Scripts\python.exe"
@@ -17,10 +17,10 @@ set "PYTHONUNBUFFERED=1"
 "%HAF_CAPTURE_BIZ_PYTHON%" -m tools.check_capture_telemetry
 if errorlevel 1 goto failed
 
-"%HAF_CAPTURE_BIZ_PYTHON%" -m biz_center.perception.telemetry_service --rdp-url "%HAF_CAPTURE_BIZ_URL%" --account "%HAF_CAPTURE_BIZ_ACCOUNT%" --db "capture_center\biz-telemetry.sqlite3"
+"%HAF_CAPTURE_BIZ_PYTHON%" -m biz_center.perception.telemetry_service --rdp-url "%HAF_CAPTURE_BIZ_URL%" --account "%HAF_CAPTURE_BIZ_ACCOUNT%"
 exit /b %errorlevel%
 
 :failed
-echo Capture telemetry startup failed.
+echo HDMI HID telemetry startup failed.
 pause
 exit /b 1

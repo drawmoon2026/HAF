@@ -7,7 +7,13 @@ set "capture_ffmpeg=%~1"
 set "capture_roi="
 shift /1
 
-if not defined CAPTURE_PYTHON set "CAPTURE_PYTHON=python"
+if not defined CAPTURE_PYTHON (
+    if exist "D:\pyenv\venvs\haf\Scripts\python.exe" (
+        set "CAPTURE_PYTHON=D:\pyenv\venvs\haf\Scripts\python.exe"
+    ) else (
+        set "CAPTURE_PYTHON=python"
+    )
+)
 if not defined CAPTURE_DEVICE set "CAPTURE_DEVICE=UGREEN 25854"
 if not defined CAPTURE_MACHINE_ID set "CAPTURE_MACHINE_ID=pc-01"
 if not defined CAPTURE_SLOT_ID set "CAPTURE_SLOT_ID=pc01-main"
@@ -39,5 +45,5 @@ exit /b %capture_status%
 :usage
 echo Usage: %~nx0 ^<absolute-ffmpeg.exe-path^> [X Y WIDTH HEIGHT]
 echo Optional environment: CAPTURE_PYTHON, CAPTURE_DEVICE, CAPTURE_MACHINE_ID, CAPTURE_SLOT_ID, CAPTURE_PORT
-echo Airhand binding: set CAPTURE_HID_SERIAL and CAPTURE_HID_HOST together
+echo Airhand BLE HID binding: set CAPTURE_HID_SERIAL and CAPTURE_HID_HOST together
 exit /b 2

@@ -235,9 +235,19 @@ def main() -> None:
         "gguf_size_mb": gguf_mb,
         "total_sec": round(time.perf_counter() - t0, 1),
     }
-    (OUT_DIR / "eval_smoke_report.json").write_text(
+    report_path = OUT_DIR / "eval_smoke_report.json"
+    report_path.write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
+
+    # Persist large GGUF & report directly to Google Drive if mounted (seconds vs slow CLI tunnel)
+    drive_out = Path("/content/drive/MyDrive/HAF_Colab/artifacts/decider_2b")
+    if drive_out.parent.parent.exists():
+        drive_out.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(gguf_out, drive_out / gguf_out.name)
+        shutil.copy2(report_path, drive_out / report_path.name)
+        print(f"Synced GGUF + report to Google Drive -> {drive_out}")
+
     print("SUMMARY:", json.dumps({
         "before_acc": before_eval["accuracy"],
         "after_acc": after_eval["accuracy"],

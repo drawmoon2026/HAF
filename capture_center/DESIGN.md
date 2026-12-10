@@ -140,3 +140,16 @@
   - 闭环验收以 `left_px <= cursor_x < right_px and top_px <= cursor_y < bottom_px` 为唯一通过标准（不再以距单点 `tolerance_px` 误杀合法框内落点）；
   - 纠偏耗尽仍落出矩形框时抛出 `CursorOutsideBounds("cursor_outside_click_area", servo=[...])`。
 - **验收映射**：`capture_center/tests/test_input.py::test_click_hitbox_accepts_inside_and_rejects_outside`
+
+## 11. 实机 HDMI 光标形态与在线线性 HID 预补偿规则（2026-12-10 已落地）
+
+- **状态**：`Active / 已落地`
+- **多态光标与隐身规则（含输入栏竖形蓝色光标）**：
+  - 梦幻西游指针在搜索框/文本输入栏附近会自动切换为**竖形蓝色光标（I-beam）**，在商会蓝色选中行上则与高亮背景融为一体，导致常规蓝色箭头模板起跳前 `find_cursor()` 返回 `None`。
+  - **执行规则**：由于蓝牙 HID 鼠标工作在绝对坐标模式，一旦本会话已积累有效光标样本（`_hid_cal_samples` 非空），起跳前遇到竖形光标/同色隐身**不做多余的移出恢复动作**，直接绝对跳至下一个业务目标并做落点视觉核验；仅当本会话从未观测到光标时仍硬拦截 `cursor_not_found`。
+- **在线线性 HID 预补偿**：
+  - `BleHidInputController` 持续记录已收敛的 `(command_xy, cursor_xy)` 样本（最多 16 组按 48px 桶去重），对 X/Y 轴做最小二乘线性拟合，在首跳起点、目标点以及 `move(precise=False) -> click_current_if_inside` 链路中同步预补偿，消除硬件绝对坐标系统性偏差与右上角血蓝条越窗。
+- **局部白箭头搜索窗**：带 `expected_xy` 时局部桌面白箭头搜索窗限定为 `±128px`（严禁扫全 1920×1080 桌面防任务栏/桌面图标误匹配）。
+- **F5（HID 线性预补偿持久化与标定后自动热身 · L2 `Active / 已落地`）**：
+  - `BleHidInputController` 支持将已学习的 `_hid_cal_samples` 按 `host_address` 持久化到运行态 JSON 缓存（重启 `:8800` 自动加载，无需冷启动），并提供无点击 3 点 `warmup_linear_compensation(slot_id)` 方法在 `:8800` `calibrate` 完成后按需热身。
+  - **验收映射**：`capture_center/tests/test_input.py` 新增线性预补偿拟合、持久化重载与无点击热身单测。

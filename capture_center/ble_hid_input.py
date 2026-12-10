@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import math
+import os
+from pathlib import Path
 import threading
 import time
 from typing import Any, Callable, Final, Sequence
@@ -86,6 +89,7 @@ class BleHidInputController:
         roi: Sequence[int] | None,
         find_cursor: Callable[..., tuple[int, int] | None],
         wait_for_cursor: Callable[[tuple[int, int]], tuple[int, int] | None],
+        calibration_cache_path: Path | str | None = None,
     ) -> None:
         self.open_dongle = open_dongle
         self.host_address = host_address.casefold()
@@ -95,7 +99,11 @@ class BleHidInputController:
         self.wait_for_cursor = wait_for_cursor
         self.motion = MotionEngine()
         self.lock = threading.Lock()
+        self._calibration_cache_path: Path | None = (
+            Path(calibration_cache_path) if calibration_cache_path is not None else None
+        )
         self._hid_cal_samples: list[tuple[tuple[int, int], tuple[int, int]]] = []
+        self._load_hid_samples()
         self.last_health: dict[str, Any] = {
             "connected": False,
             "coordinates": False,
@@ -402,6 +410,95 @@ class BleHidInputController:
             max(0.0, min(1.0, desktop_xy[1] / (self.desktop_wh[1] - 1))),
         )
 
+    def _load_hid_samples(self) -> None:
+        """Load persisted (command_xy, cursor_xy) samples for this BLE host if cache exists and matches desktop_wh."""
+        if self._calibration_cache_path is None or not self._calibration_cache_path.is_file():
+            return
+        try:
+            payload = json.loads(self._calibration_cache_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return
+        if not isinstance(payload, dict):
+            return
+        hosts = payload.get("hosts")
+        if not isinstance(hosts, dict):
+            return
+        entry = hosts.get(self.host_address)
+        if entry is None:
+            for key, value in hosts.items():
+                if isinstance(key, str) and key.casefold() == self.host_address:
+                    entry = value
+                    break
+        if not isinstance(entry, dict):
+            return
+        cached_wh = entry.get("desktop_wh")
+        if not isinstance(cached_wh, list) or len(cached_wh) != 2:
+            return
+        try:
+            if (int(cached_wh[0]), int(cached_wh[1])) != self.desktop_wh:
+                return
+        except (TypeError, ValueError):
+            return
+        raw_samples = entry.get("samples")
+        if not isinstance(raw_samples, list):
+            return
+        max_w, max_h = self.desktop_wh
+        loaded: list[tuple[tuple[int, int], tuple[int, int]]] = []
+        for item in raw_samples:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                continue
+            cmd_raw, obs_raw = item
+            if (
+                not isinstance(cmd_raw, (list, tuple))
+                or not isinstance(obs_raw, (list, tuple))
+                or len(cmd_raw) != 2
+                or len(obs_raw) != 2
+            ):
+                continue
+            try:
+                cx, cy = int(cmd_raw[0]), int(cmd_raw[1])
+                ox, oy = int(obs_raw[0]), int(obs_raw[1])
+            except (TypeError, ValueError):
+                continue
+            if not (0 <= cx < max_w and 0 <= cy < max_h and 0 <= ox < max_w and 0 <= oy < max_h):
+                continue
+            if abs(ox - cx) > 160 or abs(oy - cy) > 160:
+                continue
+            loaded.append(((cx, cy), (ox, oy)))
+        if loaded:
+            self._hid_cal_samples = loaded[-16:]
+
+    def _save_hid_samples(self) -> None:
+        """Atomically persist current host's HID calibration samples to calibration_cache_path."""
+        if self._calibration_cache_path is None:
+            return
+        cache_path = self._calibration_cache_path
+        data: dict[str, Any] = {"version": 1, "hosts": {}}
+        if cache_path.is_file():
+            try:
+                existing = json.loads(cache_path.read_text(encoding="utf-8"))
+                if isinstance(existing, dict) and isinstance(existing.get("hosts"), dict):
+                    data = existing
+            except (OSError, ValueError, TypeError):
+                pass
+        hosts = data.setdefault("hosts", {})
+        hosts[self.host_address] = {
+            "desktop_wh": [self.desktop_wh[0], self.desktop_wh[1]],
+            "updated_at": round(time.time(), 3),
+            "samples": [[[c[0], c[1]], [o[0], o[1]]] for c, o in self._hid_cal_samples],
+        }
+        tmp_path = cache_path.with_name(f"{cache_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp_path, cache_path)
+        except OSError:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+
     def _record_hid_sample(self, command_xy: tuple[int, int], cursor_xy: tuple[int, int]) -> None:
         """Record a verified (command_xy -> observed cursor_xy) pair for linear HID pre-compensation."""
         dx = cursor_xy[0] - command_xy[0]
@@ -416,6 +513,7 @@ class BleHidInputController:
         self._hid_cal_samples.append((command_xy, cursor_xy))
         if len(self._hid_cal_samples) > 16:
             self._hid_cal_samples = self._hid_cal_samples[-16:]
+        self._save_hid_samples()
 
     @staticmethod
     def _fit_axis(samples: list[tuple[int, int]], target: int, limit: int) -> int:
@@ -449,20 +547,25 @@ class BleHidInputController:
         )
 
     def move_pointer(self, dongle: Any, action: Any, slot_id: str | None) -> dict[str, Any] | None:
-        start_xy = self.find_cursor()
-        if start_xy is None:
-            raise BleHidUnavailable(
-                "No trustworthy cursor position in HDMI frame",
-                reason="cursor_not_found",
-            )
         hitbox_bounds = self._resolve_hitbox_desktop(action, slot_id)
         if hitbox_bounds is not None and (action.x is None or action.y is None):
             target_xy = ((hitbox_bounds[0] + hitbox_bounds[2]) // 2, (hitbox_bounds[1] + hitbox_bounds[3]) // 2)
         else:
             target_xy = self.target_xy(action, slot_id)
         command_xy = self._predict_command_xy(target_xy)
-        start_cmd_xy = self._predict_command_xy(start_xy)
-        self.send_path(dongle, start_cmd_xy, command_xy)
+        start_xy = self.find_cursor()
+        if start_xy is None:
+            # 蓝牙指针为绝对坐标：若本会话从未观测到光标则严禁盲移；
+            # 若已建立有效光标样本，仅偶发停在商会蓝色选中行短暂隐身，则直接绝对跳到目标再做落点视觉核验。
+            if not self._hid_cal_samples:
+                raise BleHidUnavailable(
+                    "No trustworthy cursor position in HDMI frame",
+                    reason="cursor_not_found",
+                )
+            dongle.move(*self.to_fraction(command_xy))
+        else:
+            start_cmd_xy = self._predict_command_xy(start_xy)
+            self.send_path(dongle, start_cmd_xy, command_xy)
         if action.type == "hover":
             time.sleep(action.hold_ms / 1000.0)
         needs_verification = action.precise or action.type in {"click", "click_hitbox", "click_in_bounds", "drag"}
@@ -569,6 +672,73 @@ class BleHidInputController:
         for point in self.motion.build_move_path(start_xy, end_xy):
             dongle.move(*self.to_fraction((point["x"], point["y"])))
             time.sleep(point["delay_ms"] / 1000.0)
+
+    def warmup_linear_compensation(self, slot_id: str | None = None) -> dict[str, Any]:
+        """Run 3 zero-click verified moves inside the active slot to seed HID linear pre-compensation."""
+        _ = slot_id
+        left_px, top_px, width_px, height_px = self.roi if self.roi is not None else (0, 0, *self.desktop_wh)
+        max_x = max(0, width_px - 1)
+        max_y = max(0, height_px - 1)
+        margin_x = min(20, width_px // 4)
+        margin_y = min(20, height_px // 4)
+        rel_points = [
+            (
+                max(margin_x, min(max_x - margin_x, rx)),
+                max(margin_y, min(max_y - margin_y, ry)),
+            )
+            for rx, ry in ((200, 200), (512, 384), (820, 120))
+        ]
+
+        points: list[dict[str, Any]] = []
+        with self.lock:
+            try:
+                with self.open_dongle() as dongle:
+                    self.check_host(dongle, require_encryption=True)
+                    for rel_x, rel_y in rel_points:
+                        target_xy = (left_px + rel_x, top_px + rel_y)
+                        command_xy = self._predict_command_xy(target_xy)
+                        start_xy = self.find_cursor()
+                        if start_xy is not None:
+                            start_cmd_xy = self._predict_command_xy(start_xy)
+                            self.send_path(dongle, start_cmd_xy, command_xy)
+                        else:
+                            dongle.move(*self.to_fraction(command_xy))
+                        cursor_xy = self.wait_for_cursor(target_xy)
+                        if cursor_xy is not None:
+                            recorded = (
+                                abs(cursor_xy[0] - command_xy[0]) <= 160
+                                and abs(cursor_xy[1] - command_xy[1]) <= 160
+                            )
+                            self._record_hid_sample(command_xy, cursor_xy)
+                            points.append(
+                                {
+                                    "target_xy": [rel_x, rel_y],
+                                    "command_xy": [command_xy[0] - left_px, command_xy[1] - top_px],
+                                    "observed_xy": [cursor_xy[0] - left_px, cursor_xy[1] - top_px],
+                                    "recorded": recorded,
+                                }
+                            )
+                        else:
+                            points.append(
+                                {
+                                    "target_xy": [rel_x, rel_y],
+                                    "command_xy": [command_xy[0] - left_px, command_xy[1] - top_px],
+                                    "observed_xy": None,
+                                    "recorded": False,
+                                }
+                            )
+            except (BleHidUnavailable, OSError, RuntimeError, ValueError) as exc:
+                return {
+                    "ok": False,
+                    "samples": len(self._hid_cal_samples),
+                    "points": points,
+                    "reason": str(exc),
+                }
+        return {
+            "ok": True,
+            "samples": len(self._hid_cal_samples),
+            "points": points,
+        }
 
     def diagnose_grid(
         self,

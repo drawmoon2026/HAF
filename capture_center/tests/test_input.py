@@ -331,3 +331,145 @@ def test_click_hitbox_accepts_inside_and_rejects_outside(monkeypatch):
     assert res_miss["ok"] is False
     assert res_miss["reason"] == "cursor_outside_click_area"
     assert len(dongle.clicks) == 1  # No extra click sent!
+
+
+def test_linear_precompensation_fits_synthetic_affine_offset(monkeypatch):
+    from capture_center.ble_hid_input import BleHidInputController
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    dongle = Dongle()
+    controller = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "60:ff:9e:99:b9:ea",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (300, 300),
+        lambda _: (300, 300),
+    )
+
+    # Synthetic affine distortion: obs_x = 1.05 * cmd_x + 10, obs_y = cmd_y - 24
+    for cmd_xy in ((300, 300), (612, 484), (920, 220)):
+        obs_xy = (round(1.05 * cmd_xy[0] + 10), cmd_xy[1] - 24)
+        controller._record_hid_sample(cmd_xy, obs_xy)
+
+    assert len(controller._hid_cal_samples) == 3
+
+    for target_obs in ((400, 350), (750, 500), (1050, 700)):
+        pred_cmd = controller._predict_command_xy(target_obs)
+        expected_cmd_x = (target_obs[0] - 10) / 1.05
+        expected_cmd_y = target_obs[1] + 24
+        assert abs(pred_cmd[0] - expected_cmd_x) <= 2.0
+        assert abs(pred_cmd[1] - expected_cmd_y) <= 2.0
+
+
+def test_hid_calibration_samples_persist_and_reload(tmp_path, monkeypatch):
+    import json
+    from capture_center.ble_hid_input import BleHidInputController
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    cache_file = tmp_path / "nested" / "hid_cal.json"
+    dongle = Dongle()
+
+    c1 = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "60:FF:9E:99:B9:EA",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (300, 300),
+        lambda _: (300, 300),
+        calibration_cache_path=cache_file,
+    )
+    samples = [
+        ((300, 300), (325, 276)),
+        ((612, 484), (653, 460)),
+        ((920, 220), (976, 196)),
+    ]
+    for cmd_xy, obs_xy in samples:
+        c1._record_hid_sample(cmd_xy, obs_xy)
+
+    assert cache_file.is_file()
+    raw = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert "60:ff:9e:99:b9:ea" in raw["hosts"]
+    assert raw["hosts"]["60:ff:9e:99:b9:ea"]["desktop_wh"] == [1920, 1080]
+    assert len(raw["hosts"]["60:ff:9e:99:b9:ea"]["samples"]) == 3
+
+    # Reload on a fresh instance with matching host + desktop_wh
+    c2 = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "60:ff:9e:99:b9:ea",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (300, 300),
+        lambda _: (300, 300),
+        calibration_cache_path=cache_file,
+    )
+    assert c2._hid_cal_samples == samples
+    assert c2._predict_command_xy((800, 500)) == c1._predict_command_xy((800, 500))
+
+    # Mismatched desktop_wh or different host must NOT load stale samples
+    c_diff_res = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "60:ff:9e:99:b9:ea",
+        (1280, 720),
+        None,
+        lambda: (300, 300),
+        lambda _: (300, 300),
+        calibration_cache_path=cache_file,
+    )
+    assert c_diff_res._hid_cal_samples == []
+
+    c_other_host = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "aa:bb:cc:dd:ee:ff",
+        (1920, 1080),
+        None,
+        lambda: (300, 300),
+        lambda _: (300, 300),
+        calibration_cache_path=cache_file,
+    )
+    assert c_other_host._hid_cal_samples == []
+
+
+def test_warmup_linear_compensation_zero_click_populates_samples(tmp_path, monkeypatch):
+    from capture_center.ble_hid_input import BleHidInputController
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    cache_file = tmp_path / "hid_cal.json"
+    dongle = Dongle()
+    dongle.address = "60:ff:9e:99:b9:ea"
+    state = {"cursor": (250, 250)}
+
+    def _affine_move(fx, fy):
+        cmd_x = round(fx * 1919)
+        cmd_y = round(fy * 1079)
+        obs_x = max(0, min(1919, round(1.05 * cmd_x + 10)))
+        obs_y = max(0, min(1079, cmd_y - 24))
+        state["cursor"] = (obs_x, obs_y)
+        dongle.moves.append((fx, fy))
+
+    dongle.move = _affine_move
+
+    controller = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "60:ff:9e:99:b9:ea",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: state["cursor"],
+        lambda _: state["cursor"],
+        calibration_cache_path=cache_file,
+    )
+    result = controller.warmup_linear_compensation("pc04-main")
+    assert result["ok"] is True
+    assert result["samples"] == 3
+    assert len(result["points"]) == 3
+    assert all(pt["recorded"] for pt in result["points"])
+    assert len(controller._hid_cal_samples) == 3
+    assert len(dongle.moves) > 0
+    assert len(dongle.clicks) == 0  # Strictly zero clicks!
+    assert cache_file.is_file()
+
+    # Best-effort when BLE host is disconnected: never raises
+    dongle.address = "wrong-host"
+    disconnected_res = controller.warmup_linear_compensation("pc04-main")
+    assert disconnected_res["ok"] is False
+    assert disconnected_res["samples"] == 3

@@ -52,7 +52,7 @@ SIGNAL_TO_TARGET: dict[str, tuple[str, str, str, str, str]] = {
 PII_OR_LEAK_KEYS = {
     "account", "account_id", "role", "role_id", "run", "run_id",
     "batch", "batch_id", "slot", "slot_id", "machine_id", "device_id",
-    "stage", "next_stage", "expected", "label",
+    "stage", "next_stage", "expected", "label", "call_stack", "phase",
 }
 
 

@@ -370,10 +370,16 @@ class BleHidInputController:
         needs_verification = action.precise or action.type in {"click", "click_in_bounds", "drag"}
         cursor_xy: tuple[int, int] | None = None
         if needs_verification:
-            tolerance_px = min(8.0, float(action.tolerance_px or 3))
+            if action.type == "click_in_bounds":
+                tolerance_px = min(8.0, float(action.tolerance_px or 3.0))
+            elif action.type == "drag":
+                tolerance_px = min(12.0, float(action.tolerance_px or 6.0))
+            else:
+                tolerance_px = min(10.0, float(action.tolerance_px or 5.0))
+            max_iters = min(5, max(2, int(getattr(action, "max_iters", None) or 4)))
             cursor_xy = self.wait_for_cursor(target_xy)
             previous_error_px: float = MAX_CURSOR_CORRECTION_PX + 1
-            for _ in range(2):
+            for _ in range(max_iters):
                 if cursor_xy is None:
                     break
                 error_px = self.landing_error(action, cursor_xy, target_xy)

@@ -55,13 +55,23 @@ def normalize_ble_hid_key(raw_key: str) -> str:
 class BleHidUnavailable(RuntimeError):
     """Raised when the BLE HID link, host encryption, or cursor feedback is unavailable."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        reason: str = "ble_disconnected",
+        diagnostics: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.reason = str(reason or "ble_disconnected")
+        self.diagnostics: dict[str, Any] = dict(diagnostics or {})
+
 
 class CursorOutsideBounds(BleHidUnavailable):
     """Raised when the observed HDMI cursor does not land inside the requested HitBox."""
 
     def __init__(self, reason: str = "cursor_not_inside", servo: list[dict[str, Any]] | None = None) -> None:
-        super().__init__(reason)
-        self.reason = reason
+        super().__init__(reason, reason=reason)
         self.servo = servo or []
 
 
@@ -114,7 +124,10 @@ class BleHidInputController:
     def check_host(self, dongle: Any, *, require_encryption: bool = True) -> None:
         hosts = [host.address.casefold() for host in dongle.hosts() if host.connected]
         if hosts != [self.host_address] or (require_encryption and int(dongle.status().get("sec", 0)) < 2):
-            raise BleHidUnavailable("The configured BLE host is not connected and encrypted")
+            raise BleHidUnavailable(
+                "The configured BLE host is not connected and encrypted",
+                reason="ble_disconnected",
+            )
 
     def health(self) -> dict[str, Any]:
         if not self.lock.acquire(blocking=False):
@@ -286,7 +299,10 @@ class BleHidInputController:
             else:
                 cursor_xy = self.find_cursor()
                 if cursor_xy is None:
-                    raise BleHidUnavailable("No trustworthy cursor position in HDMI frame")
+                    raise BleHidUnavailable(
+                        "No trustworthy cursor position in HDMI frame",
+                        reason="cursor_not_found",
+                    )
             hold_xy = previous_move_xy or cursor_xy
             dongle.hold(*self.to_fraction(hold_xy), round(action.hold_ms), button=action.button)
             return None
@@ -361,7 +377,10 @@ class BleHidInputController:
     def move_pointer(self, dongle: Any, action: Any, slot_id: str | None) -> dict[str, Any] | None:
         start_xy = self.find_cursor()
         if start_xy is None:
-            raise BleHidUnavailable("No trustworthy cursor position in HDMI frame")
+            raise BleHidUnavailable(
+                "No trustworthy cursor position in HDMI frame",
+                reason="cursor_not_found",
+            )
         target_xy = self.target_xy(action, slot_id)
         command_xy = target_xy
         self.send_path(dongle, start_xy, command_xy)
@@ -373,13 +392,14 @@ class BleHidInputController:
             if action.type == "click_in_bounds":
                 tolerance_px = min(8.0, float(action.tolerance_px or 3.0))
             elif action.type == "drag":
-                tolerance_px = min(12.0, float(action.tolerance_px or 6.0))
-            else:
                 tolerance_px = min(10.0, float(action.tolerance_px or 5.0))
+            else:
+                tolerance_px = min(10.0, float(action.tolerance_px or 4.0))
             max_iters = min(5, max(2, int(getattr(action, "max_iters", None) or 4)))
             cursor_xy = self.wait_for_cursor(target_xy)
             previous_error_px: float = MAX_CURSOR_CORRECTION_PX + 1
-            for _ in range(max_iters):
+            iters_used = 0
+            for idx in range(max_iters):
                 if cursor_xy is None:
                     break
                 error_px = self.landing_error(action, cursor_xy, target_xy)
@@ -393,9 +413,10 @@ class BleHidInputController:
                 self.send_path(dongle, cursor_xy, command_xy)
                 cursor_xy = self.wait_for_cursor(target_xy)
                 previous_error_px = error_px
+                iters_used = idx + 1
             if cursor_xy is None or self.landing_error(action, cursor_xy, target_xy) > tolerance_px:
+                left_px, top_px = self.roi[:2] if slot_id and self.roi else (0, 0)
                 if action.type == "click_in_bounds":
-                    left_px, top_px = self.roi[:2] if slot_id and self.roi else (0, 0)
                     failed_servo = [
                         {
                             "converged": False,
@@ -408,8 +429,30 @@ class BleHidInputController:
                         }
                     ]
                     raise CursorOutsideBounds("cursor_outside_click_area", servo=failed_servo)
+                if cursor_xy is None:
+                    raise BleHidUnavailable(
+                        f"Cursor lost during landing verification: target={target_xy}",
+                        reason="cursor_not_found",
+                        diagnostics={
+                            "target_xy": [target_xy[0] - left_px, target_xy[1] - top_px],
+                            "observed_xy": None,
+                            "tolerance_px": tolerance_px,
+                            "iters": iters_used,
+                        },
+                    )
+                dx = int(cursor_xy[0] - target_xy[0])
+                dy = int(cursor_xy[1] - target_xy[1])
                 raise BleHidUnavailable(
-                    f"Cursor landing could not be verified: target={target_xy}, observed={cursor_xy}"
+                    f"Cursor landing could not be verified: target={target_xy}, observed={cursor_xy}, delta=({dx},{dy})",
+                    reason="cursor_outside_target",
+                    diagnostics={
+                        "target_xy": [target_xy[0] - left_px, target_xy[1] - top_px],
+                        "observed_xy": [cursor_xy[0] - left_px, cursor_xy[1] - top_px],
+                        "dx": dx,
+                        "dy": dy,
+                        "tolerance_px": tolerance_px,
+                        "iters": iters_used,
+                    },
                 )
         else:
             return None
@@ -435,6 +478,114 @@ class BleHidInputController:
         for point in self.motion.build_move_path(start_xy, end_xy):
             dongle.move(*self.to_fraction((point["x"], point["y"])))
             time.sleep(point["delay_ms"] / 1000.0)
+
+    def diagnose_grid(
+        self,
+        slot_id: str | None = None,
+        *,
+        margin_px: int = 120,
+        tolerance_px: float = 3.0,
+        max_iters: int = 4,
+    ) -> dict[str, Any]:
+        """Run a zero-click 3x3 pointer accuracy check inside the active slot or desktop."""
+        left_px, top_px, width_px, height_px = (self.roi or (0, 0, *self.desktop_wh)) if slot_id else (0, 0, *self.desktop_wh)
+        mx = max(20, min(int(margin_px), width_px // 3))
+        my = max(20, min(int(margin_px), height_px // 3))
+        xs = [mx, width_px // 2, width_px - 1 - mx]
+        ys = [my, height_px // 2, height_px - 1 - my]
+        grid_points = [(x, y) for y in ys for x in xs]
+
+        samples: list[dict[str, Any]] = []
+        with self.lock, self.open_dongle() as dongle:
+            self.check_host(dongle, require_encryption=True)
+            for rel_x, rel_y in grid_points:
+                start_xy = self.find_cursor()
+                if start_xy is None:
+                    raise BleHidUnavailable(
+                        "No trustworthy cursor position in HDMI frame",
+                        reason="cursor_not_found",
+                    )
+                target_xy = (left_px + rel_x, top_px + rel_y)
+                command_xy = target_xy
+                self.send_path(dongle, start_xy, command_xy)
+                cursor_xy = self.wait_for_cursor(target_xy)
+                initial_err = math.dist(cursor_xy, target_xy) if cursor_xy is not None else None
+                previous_error_px: float = MAX_CURSOR_CORRECTION_PX + 1
+                iters = 0
+                for idx in range(max(1, int(max_iters))):
+                    if cursor_xy is None:
+                        break
+                    error_px = math.dist(cursor_xy, target_xy)
+                    if error_px <= tolerance_px or error_px >= previous_error_px:
+                        break
+                    adjusted_xy = self.correct_point(command_xy, target_xy, cursor_xy)
+                    if adjusted_xy == command_xy:
+                        break
+                    self.check_host(dongle, require_encryption=False)
+                    command_xy = adjusted_xy
+                    self.send_path(dongle, cursor_xy, command_xy)
+                    cursor_xy = self.wait_for_cursor(target_xy)
+                    previous_error_px = error_px
+                    iters = idx + 1
+
+                if cursor_xy is None:
+                    samples.append(
+                        {
+                            "target_xy": [rel_x, rel_y],
+                            "observed_xy": None,
+                            "dx": None,
+                            "dy": None,
+                            "error_px": None,
+                            "initial_error_px": round(initial_err, 2) if initial_err is not None else None,
+                            "iters": iters,
+                            "converged": False,
+                        }
+                    )
+                else:
+                    dx = int(cursor_xy[0] - target_xy[0])
+                    dy = int(cursor_xy[1] - target_xy[1])
+                    err = round(math.dist(cursor_xy, target_xy), 2)
+                    samples.append(
+                        {
+                            "target_xy": [rel_x, rel_y],
+                            "observed_xy": [cursor_xy[0] - left_px, cursor_xy[1] - top_px],
+                            "dx": dx,
+                            "dy": dy,
+                            "error_px": err,
+                            "initial_error_px": round(initial_err, 2) if initial_err is not None else None,
+                            "iters": iters,
+                            "converged": err <= tolerance_px,
+                        }
+                    )
+
+        valid = [s for s in samples if s["error_px"] is not None]
+        if valid:
+            mean_dx = round(sum(s["dx"] for s in valid) / len(valid), 2)
+            mean_dy = round(sum(s["dy"] for s in valid) / len(valid), 2)
+            max_err = round(max(s["error_px"] for s in valid), 2)
+            mean_err = round(sum(s["error_px"] for s in valid) / len(valid), 2)
+            init_errs = [s["initial_error_px"] for s in valid if s["initial_error_px"] is not None]
+            # Large non-uniform initial jump errors across the 3x3 grid strongly indicate OS pointer acceleration
+            suspected_accel = bool(
+                len(init_errs) >= 4 and (max(init_errs) - min(init_errs)) >= 12.0 and max(init_errs) >= 18.0
+            )
+        else:
+            mean_dx = mean_dy = max_err = mean_err = 0.0
+            suspected_accel = False
+
+        return {
+            "ok": bool(valid) and all(s["converged"] for s in samples),
+            "slot_id": slot_id or "full",
+            "roi": [left_px, top_px, width_px, height_px],
+            "tolerance_px": float(tolerance_px),
+            "total_points": len(samples),
+            "converged_points": sum(1 for s in samples if s["converged"]),
+            "max_error_px": max_err,
+            "mean_error_px": mean_err,
+            "bias_xy": [mean_dx, mean_dy],
+            "suspected_mouse_acceleration": suspected_accel,
+            "samples": samples,
+        }
 
     @staticmethod
     def landing_error(action: Any, cursor_xy: tuple[int, int], target_xy: tuple[int, int]) -> float:

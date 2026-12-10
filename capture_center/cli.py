@@ -107,6 +107,37 @@ def _run_serve(args: argparse.Namespace, capture: HdmiVideoCapture) -> None:
                 dongle_session.close()
 
 
+def _run_diagnose_pointer(args: argparse.Namespace, capture: HdmiVideoCapture) -> None:
+    if not args.hid_serial or not args.hid_host:
+        raise ValueError("diagnose-pointer requires both --hid-serial and --hid-host")
+    vision = HdmiFrameVision(
+        capture,
+        roi=args.roi,
+        desktop_cursor_template=args.desktop_cursor_template,
+        desktop_cursor_mask=args.desktop_cursor_mask,
+        enable_cursor_and_anchor=True,
+    )
+    dongle_session = BleDongleSession(args.hid_serial)
+    controller = BleHidInputController(
+        dongle_session.open,
+        args.hid_host,
+        (capture.width, capture.height),
+        args.roi,
+        vision.find_cursor,
+        vision.wait_for_cursor,
+    )
+    try:
+        report = controller.diagnose_grid(
+            slot_id=args.slot_id,
+            margin_px=args.margin_px,
+            tolerance_px=args.tolerance_px,
+        )
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    finally:
+        with controller.lock:
+            dongle_session.close()
+
+
 def _apply_yaml_defaults(args: argparse.Namespace) -> None:
     cfg_path: Path | None = getattr(args, "config", None)
     if cfg_path is None:
@@ -134,7 +165,16 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument("--hid-host", default=os.environ.get("CAPTURE_HID_HOST"))
     serve.add_argument("--desktop-cursor-template", type=Path, default=os.environ.get("CAPTURE_CURSOR_TEMPLATE") and Path(os.environ["CAPTURE_CURSOR_TEMPLATE"]))
     serve.add_argument("--desktop-cursor-mask", type=Path, default=os.environ.get("CAPTURE_CURSOR_MASK") and Path(os.environ["CAPTURE_CURSOR_MASK"]))
-    for sub in (probe, serve):
+    diag = commands.add_parser("diagnose-pointer")
+    diag.add_argument("--slot-id")
+    diag.add_argument("--roi", nargs=4, type=int, metavar=("X", "Y", "WIDTH", "HEIGHT"))
+    diag.add_argument("--margin-px", type=int, default=120)
+    diag.add_argument("--tolerance-px", type=float, default=3.0)
+    diag.add_argument("--hid-serial", default=os.environ.get("CAPTURE_HID_SERIAL"))
+    diag.add_argument("--hid-host", default=os.environ.get("CAPTURE_HID_HOST"))
+    diag.add_argument("--desktop-cursor-template", type=Path, default=os.environ.get("CAPTURE_CURSOR_TEMPLATE") and Path(os.environ["CAPTURE_CURSOR_TEMPLATE"]))
+    diag.add_argument("--desktop-cursor-mask", type=Path, default=os.environ.get("CAPTURE_CURSOR_MASK") and Path(os.environ["CAPTURE_CURSOR_MASK"]))
+    for sub in (probe, serve, diag):
         sub.add_argument("--device", required=True)
         sub.add_argument("--width", type=int, default=1920)
         sub.add_argument("--height", type=int, default=1080)
@@ -153,6 +193,8 @@ def main(argv: list[str] | None = None) -> int:
             with HdmiVideoCapture(args.ffmpeg, args.device, args.width, args.height, args.fps) as capture:
                 if args.command == "probe":
                     _run_probe(capture, args.seconds)
+                elif args.command == "diagnose-pointer":
+                    _run_diagnose_pointer(args, capture)
                 else:
                     _run_serve(args, capture)
     except KeyboardInterrupt:

@@ -208,3 +208,81 @@ def test_return_reason_alignment_and_release_all(monkeypatch):
     assert controller.roi == (200, 150, 1024, 768)
     assert controller.release_all() == {"ok": True}
     assert released == [True]
+
+
+def test_ble_hid_unavailable_fine_grained_reasons(monkeypatch):
+    import pytest
+    from capture_center.ble_hid_input import BleHidInputController, BleHidUnavailable
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    dongle = Dongle()
+
+    # 1) cursor_not_found when find_cursor returns None
+    c_no_cursor = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: None,
+        lambda _: None,
+    )
+    with pytest.raises(BleHidUnavailable) as e1:
+        c_no_cursor.execute(ActionBatchReq(slot_id="pc04-main", actions=[{"type": "click", "x": 100, "y": 100}]))
+    assert e1.value.reason == "cursor_not_found"
+
+    # 2) cursor_outside_target when cursor stays offset from target
+    c_offset = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (200, 200),
+        lambda _: (200, 210),
+    )
+    with pytest.raises(BleHidUnavailable) as e2:
+        c_offset.execute(ActionBatchReq(slot_id="pc04-main", actions=[{"type": "click", "x": 100, "y": 100, "tolerance_px": 3}]))
+    assert e2.value.reason == "cursor_outside_target"
+    assert e2.value.diagnostics["dy"] == 10
+
+    # 3) ble_disconnected when host is wrong
+    c_wrong_host = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "other-host",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (200, 200),
+        lambda _: (200, 200),
+    )
+    with pytest.raises(BleHidUnavailable) as e3:
+        c_wrong_host.execute(ActionBatchReq(slot_id="pc04-main", actions=[{"type": "key_press", "key": "F9"}]))
+    assert e3.value.reason == "ble_disconnected"
+
+
+def test_diagnose_grid_reports_bias_and_errors(monkeypatch):
+    from capture_center.ble_hid_input import BleHidInputController
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    dongle = Dongle()
+    state = {"cursor": (300, 300)}
+
+    def _move(fx, fy):
+        # Simulate fixed (+2, -1) hardware bias on absolute landing
+        x = round(fx * 1919) + 2
+        y = round(fy * 1079) - 1
+        state["cursor"] = (x, y)
+
+    dongle.move = _move
+    controller = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: state["cursor"],
+        lambda _: state["cursor"],
+    )
+    report = controller.diagnose_grid(slot_id="pc04-main", margin_px=120, tolerance_px=3.0)
+    assert report["ok"] is True
+    assert report["total_points"] == 9
+    assert report["converged_points"] == 9
+    assert report["max_error_px"] <= 3.0
+    assert len(dongle.clicks) == 0  # Strictly zero clicks!

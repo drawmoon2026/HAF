@@ -109,3 +109,27 @@
 - [x] M1：完成 `frame_vision.py` 与 `ble_hid_input.py` 热标定、`crop_rect`、`release_all` 与原因码对齐，补齐上述 2 条驱动单测；
 - [x] M2：配合 `rdp_center` 落地 `HdmiHidGateway`；
 - [x] M3：更新 `start-biz-capture.bat` 默认连接 `http://127.0.0.1:8800`，同步 `capture_center/README.md` 运维说明。
+
+### 9. 细粒度硬件错误码与 3×3 网格实机精度体检（L2 `Active / 已落地` · 2026-12-10）
+
+#### 9.1 `BleHidUnavailable` 携带结构化 `reason` 与诊断上下文
+- `BleHidUnavailable(message, *, reason="ble_disconnected", diagnostics=None)`：
+  - `check_host` 失败 → `reason="ble_disconnected"`；
+  - `find_cursor()` 为 `None` → `reason="cursor_not_found"`；
+  - `move_pointer` 闭环收敛失败 → `reason="cursor_outside_target"`，并在 `diagnostics` 中携带 `{"target_xy", "observed_xy", "dx", "dy", "tolerance_px", "iters"}`；
+  - 保留 `BleHidUnavailable` 继承 `RuntimeError` 与 `CursorOutsideBounds` 继承 `BleHidUnavailable` 的向后兼容性。
+- **收敛容差恢复科学基准**：`BleHidInputController` 默认单点容差由实机 `3×3` 体检数据标定（默认恢复 `click=4.0px` / `drag=5.0px` / `click_in_bounds=3.0px`），**同时支持传入 `target_hitbox`（或继续使用 `click_current_if_inside`）以“实测光标已落入合法 HitBox 内”作为直接通过条件**，不再对宽大区域死抠单点像素误差。
+
+#### 9.2 `BleHidInputController.diagnose_grid()` 3×3 精度体检与 CLI 子命令
+- 新增 `BleHidInputController.diagnose_grid(slot_id=None, *, margin_px=120, tolerance_px=3.0) -> dict[str, Any]`：
+  - 仅执行光标移动与视觉观测（零点击、零按键），输出 9 点 `target_xy / observed_xy / dx / dy / error_px / iters` 及统计摘要（`max_error_px`、`mean_error_px`、`bias_xy`、`suspected_mouse_acceleration`）。
+- 同步在 `capture_center/cli.py` 提供 `diagnose-pointer` 离线诊断入口（也可直接由 `:8800 POST /api/machines/{id}/diagnose-pointer` 调用）。
+
+#### 9.3 验收清单 ↔ 离线测试映射
+| 验收项 | 对应离线测试 |
+| :--- | :--- |
+| `BleHidUnavailable` 精确区分 `ble_disconnected` / `cursor_not_found` / `cursor_outside_target` 并携带 `diagnostics` | `capture_center/tests/test_input.py::test_ble_hid_unavailable_fine_grained_reasons` |
+| `diagnose_grid()` 3×3 网格无点击测量固定偏移、最大误差与疑似加速告警 | `capture_center/tests/test_input.py::test_diagnose_grid_reports_bias_and_errors` |
+
+#### 9.4 演进状态
+- **当前状态**：`Active（已落地并通过离线回归与 pc-04 实机 3×3 体检 · 2026-12-10）`

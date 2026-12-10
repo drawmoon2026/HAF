@@ -1,0 +1,81 @@
+# HAF_Colab 离线算力工作区规划与使用指南
+
+> **定位**：与 Google Drive `/content/drive/MyDrive/HAF_Colab/` 保持 **1:1 镜像结构** 的本地中转工作区，配合 **`google-colab-cli`**（`colab` 命令）将 Colab Pro GPU 作为 HAF 的**离线训练、大模型蒸馏与 VLM 批量清洗工厂**。
+>
+> **核心铁律**：数据单向上传，候选产物单向回传，最终验收与入库全部在本地完成（绝不让 Colab 直接改写 `biz_center/config/` 或生产模型卷）。
+
+---
+
+## 1. 目录结构与职责映射
+
+```text
+HAF_Colab/                                   # 本地镜像 <-> Google Drive: MyDrive/HAF_Colab/
+├── README.md                                # 本规划与操作指南
+├── .gitignore                               # 屏蔽大体积数据/权重，防污染 Git
+├── datasets/                                # 【只读输入】本地脱敏打包上传的数据集（均带 manifest.json 指纹）
+│   ├── shimen_v1/                           # 师门冻结轨迹数据集（train/val/test.jsonl）
+│   ├── distillation/                        # 待大模型蒸馏/补全决策链路的疑难日志样本
+│   ├── sessions_review/                     # learning_center 导出的 review_queue + keyframes
+│   └── yolo_frames/                         # 动态目标 1024×768 关键帧训练集
+├── scripts/                                 # 【远程脚本】供 `colab run` / `colab exec` 直接跑的脚本位
+│   ├── 01_vlm_enrich_review/                # 离线 VLM 清洗 learning_center review_queue
+│   ├── 02_distill_teacher/                  # 大模型（7B~32B）蒸馏决策链路与软标签
+│   ├── 03_train_decider_2b_lora/            # Mapika/decider-2b LoRA 微调 + 校准 + GGUF 导出
+│   └── 04_train_yolo_dynamic/               # 动态目标小 YOLO 训练 + ONNX 导出
+├── notebooks/                               # 【交互调试】浏览器打开 Colab 时使用的 .ipynb
+├── artifacts/                               # 【候选产物】从 Colab 下载回本地待验收的产物
+│   ├── decider_2b/                          # 候选 GGUF、LoRA 权重、decider_config.json、预评测报告
+│   ├── distilled_data/                      # 大模型蒸馏产出的候选标注/软标签
+│   ├── yolo/                                # 候选 ONNX / pt 权重
+│   └── vlm_reviews/                         # VLM 补全后的 review_queue JSON 报告
+└── logs/                                    # 远程执行日志与算力记录
+```
+
+---
+
+## 2. 本地 `haf-decider-2b` 与 Colab 协同闭环
+
+- **当前本地基线**：Docker 容器 `haf-decider-2b`（`127.0.0.1:8812/decide`），运行 `Mapika/decider-2b`（`decider-2b-v12-Q4_K_M.gguf`，约 1.27 GB，底层为 `Qwen/Qwen3.5-2B-Base`），纯 CPU 8 线程推理。
+- **Colab Pro 闭环路线（大带小、云训端跑）**：
+  1. **本地打包冻结数据**：按 `training/DESIGN.md` 从 `biz_center/runs/` 重建完整任务环轨迹，剥离角色隐私与未来信息，导出至 `datasets/shimen_v1/`。
+  2. **大模型蒸馏难例（按需）**：在 Colab（L4/A100）上用更强模型（7B~32B / VLM）对失败环、异常弹窗和 `review_queue` 生成结构化决策链路与软标签，回传至 `artifacts/distilled_data/` 人工抽检。
+  3. **2B 底座 LoRA 微调与导出**：在 Colab 上拉取 `Mapika/decider-2b` 原始 bf16 检查点，混入真实轨迹 + 蒸馏数据（加少量 KL 回放防遗忘）做 LoRA 微调 → 合并权重 → 温度校准（`decider.calibrate`）→ 转回 `Q4_K_M.gguf` 落盘 `artifacts/decider_2b/`。
+  4. **本地统一验收**：下载回本地，用同一份冻结测试集与规则基线、`training/shimen_model.py`、原版 `v12` 对比（动作 Macro-F1 提升 >= 5pp、整环完成误报 = 0），达标后再更新本地容器模型卷。
+
+---
+
+## 3. Colab CLI（`google-colab-cli 0.8.1`）常用命令
+
+本机已安装 `google-colab-cli`，可直接在 PowerShell 中管理远程 GPU 会话（**首次执行任意登录相关命令会弹出浏览器完成 Google OAuth 授权**）：
+
+```powershell
+# 1. 查看版本与剩余算力单位（首次运行触发 Google 登录）
+colab version
+colab usage
+
+# 2. 创建远程 GPU 会话（轻量任务用 T4/L4，大模型蒸馏/7B+ 用 A100）
+colab new --gpu L4
+colab status
+
+# 3. 在远程挂载 Google Drive（若已同步到 MyDrive/HAF_Colab）
+colab drivemount
+
+# 4. 直接上传本地文件 / 远程执行脚本 / 下载产物
+colab upload D:\project\HAF\HAF_Colab\datasets\shimen_v1\train.jsonl /content/train.jsonl
+colab exec -f D:\project\HAF\HAF_Colab\scripts\03_train_decider_2b_lora\train.py
+colab download /content/output/decider-2b-shimen-Q4_K_M.gguf D:\project\HAF\HAF_Colab\artifacts\decider_2b\
+
+# 5. 一键跑完即释放（最省算力单位，防挂机白扣费）
+colab run --gpu L4 D:\project\HAF\HAF_Colab\scripts\03_train_decider_2b_lora\train.py
+
+# 6. 手动停止会话，释放算力
+colab stop --all
+```
+
+---
+
+## 4. Google Drive 同步说明
+
+当前本机未检测到已挂载的 Google Drive 盘符（如 `G:\My Drive`），后续可二选一：
+- **方式 A（推荐，适合大数据集持久化）**：安装 Google Drive 桌面端或 `rclone`，将本目录 `D:\project\HAF\HAF_Colab` 同步到云端 `My Drive/HAF_Colab`，远程用 `colab drivemount` 直接读写 `/content/drive/MyDrive/HAF_Colab`。
+- **方式 B（零额外安装，立即可用）**：直接用 `colab upload` / `colab download` 或 `colab run` 传输中小体积文件（如几十 MB 的 jsonl 和导出后的 1.27GB GGUF）。

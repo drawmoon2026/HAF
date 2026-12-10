@@ -1,0 +1,27 @@
+# HAF_Colab 忽略大体积数据集、模型权重、图片视频与运行日志
+# 只保留规划文档、配置清单与轻量脚本/Notebook
+
+datasets/**/*
+!datasets/**/.gitkeep
+!datasets/**/manifest.json
+
+artifacts/**/*
+!artifacts/**/.gitkeep
+!artifacts/**/eval_report.json
+
+logs/**/*
+!logs/**/.gitkeep
+
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.onnx
+*.webp
+*.png
+*.jpg
+*.jpeg
+*.mp4
+*.zip
+*.tar.gz

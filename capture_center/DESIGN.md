@@ -133,3 +133,10 @@
 
 #### 9.4 演进状态
 - **当前状态**：`Active（已落地并通过离线回归与 pc-04 实机 3×3 体检 · 2026-12-10）`
+
+### 10. `BleHidInputController` 原生 `click_hitbox` 矩形区域验收（L2 `Active / 已落地` · 2026-12-10）
+- `BleHidInputController` 支持 `action.type == "click_hitbox"` 及可选 `action.hitbox = [x, y, w, h]`：
+  - 将 `hitbox` 换算为桌面像素闭开区间 `[left_px, right_px) × [top_px, bottom_px)`；
+  - 闭环验收以 `left_px <= cursor_x < right_px and top_px <= cursor_y < bottom_px` 为唯一通过标准（不再以距单点 `tolerance_px` 误杀合法框内落点）；
+  - 纠偏耗尽仍落出矩形框时抛出 `CursorOutsideBounds("cursor_outside_click_area", servo=[...])`。
+- **验收映射**：`capture_center/tests/test_input.py::test_click_hitbox_accepts_inside_and_rejects_outside`

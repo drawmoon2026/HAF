@@ -286,3 +286,48 @@ def test_diagnose_grid_reports_bias_and_errors(monkeypatch):
     assert report["converged_points"] == 9
     assert report["max_error_px"] <= 3.0
     assert len(dongle.clicks) == 0  # Strictly zero clicks!
+
+
+def test_click_hitbox_accepts_inside_and_rejects_outside(monkeypatch):
+    from capture_center.ble_hid_input import BleHidInputController
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    dongle = Dongle()
+
+    # 1) HitBox [400, 300, 120, 36] in slot -> desktop [500, 400, 620, 436)
+    #    Aim at (460, 318), observed cursor lands at slot (460, 326) (dy=+8px from aim, STILL INSIDE HitBox!) -> ACCEPTED!
+    c_inside = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (200, 200),
+        lambda _: (560, 426),  # slot (460, 326), inside [400, 300, 120, 36]
+    )
+    res_ok = c_inside.execute(
+        ActionBatchReq(
+            slot_id="pc04-main",
+            actions=[{"type": "click_hitbox", "x": 460, "y": 318, "hitbox": [400, 300, 120, 36], "hold_ms": 100}],
+        )
+    )
+    assert res_ok["ok"] is True
+    assert len(dongle.clicks) == 1
+
+    # 2) Cursor lands outside HitBox (slot (390, 318) < 400) -> rejected with cursor_outside_click_area (NO click sent!)
+    c_outside = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (200, 200),
+        lambda _: (490, 418),  # slot (390, 318), outside left=400
+    )
+    res_miss = c_outside.execute(
+        ActionBatchReq(
+            slot_id="pc04-main",
+            actions=[{"type": "click_hitbox", "x": 460, "y": 318, "hitbox": [400, 300, 120, 36], "hold_ms": 100}],
+        )
+    )
+    assert res_miss["ok"] is False
+    assert res_miss["reason"] == "cursor_outside_click_area"
+    assert len(dongle.clicks) == 1  # No extra click sent!

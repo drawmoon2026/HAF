@@ -176,6 +176,7 @@ class BleHidInputController:
             "move",
             "hover",
             "click",
+            "click_hitbox",
             "click_in_bounds",
             "click_current_if_inside",
             "drag",
@@ -186,11 +187,15 @@ class BleHidInputController:
             "wait",
             "release_all",
         }
-        pointer_actions = {"move", "hover", "click", "click_in_bounds", "click_current_if_inside", "drag"}
+        pointer_actions = {"move", "hover", "click", "click_hitbox", "click_in_bounds", "click_current_if_inside", "drag"}
         for action, count in actions:
             if (action.type not in supported and count != 2) or not 0 <= action.wait_ms <= 2000:
                 raise ValueError("Unsupported input action or delay")
-            if action.type in pointer_actions:
+            if action.type == "click_hitbox" or getattr(action, "hitbox", None) is not None:
+                self._resolve_hitbox_desktop(action, batch.slot_id)
+            if action.type in pointer_actions and not (
+                action.type == "click_hitbox" and (action.x is None or action.y is None)
+            ):
                 self.target_xy(action, batch.slot_id)
             if action.type == "drag":
                 self.target_xy(action, batch.slot_id, endpoint=True)
@@ -275,6 +280,27 @@ class BleHidInputController:
             raise ValueError("Coordinate outside the target")
         return round(left_px + x_px), round(top_px + y_px)
 
+    def _resolve_hitbox_desktop(
+        self,
+        action: Any,
+        slot_id: str | None,
+    ) -> tuple[int, int, int, int] | None:
+        raw = getattr(action, "hitbox", None)
+        if raw is None:
+            if action.type == "click_hitbox":
+                raise ValueError("click_hitbox requires hitbox=[x, y, w, h]")
+            return None
+        if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+            raise ValueError("hitbox must be a 4-element [x, y, w, h] rectangle")
+        hx, hy, hw, hh = (int(round(float(v))) for v in raw)
+        if hw <= 0 or hh <= 0:
+            raise ValueError("hitbox width and height must be positive")
+        desktop_rect = (0, 0, *self.desktop_wh)
+        left_px, top_px, width_px, height_px = (self.roi or desktop_rect) if slot_id else desktop_rect
+        if hx < 0 or hy < 0 or hx + hw > width_px or hy + hh > height_px:
+            raise ValueError("hitbox outside target bounds")
+        return (left_px + hx, top_px + hy, left_px + hx + hw, top_px + hy + hh)
+
     def execute_action(
         self,
         dongle: Any,
@@ -306,7 +332,7 @@ class BleHidInputController:
             hold_xy = previous_move_xy or cursor_xy
             dongle.hold(*self.to_fraction(hold_xy), round(action.hold_ms), button=action.button)
             return None
-        if action.type in {"move", "hover", "click", "click_in_bounds", "drag"}:
+        if action.type in {"move", "hover", "click", "click_hitbox", "click_in_bounds", "drag"}:
             return self.move_pointer(dongle, action, slot_id)
         if action.type in {"key_press", "hotkey"}:
             combo = (
@@ -381,12 +407,16 @@ class BleHidInputController:
                 "No trustworthy cursor position in HDMI frame",
                 reason="cursor_not_found",
             )
-        target_xy = self.target_xy(action, slot_id)
+        hitbox_bounds = self._resolve_hitbox_desktop(action, slot_id)
+        if hitbox_bounds is not None and (action.x is None or action.y is None):
+            target_xy = ((hitbox_bounds[0] + hitbox_bounds[2]) // 2, (hitbox_bounds[1] + hitbox_bounds[3]) // 2)
+        else:
+            target_xy = self.target_xy(action, slot_id)
         command_xy = target_xy
         self.send_path(dongle, start_xy, command_xy)
         if action.type == "hover":
             time.sleep(action.hold_ms / 1000.0)
-        needs_verification = action.precise or action.type in {"click", "click_in_bounds", "drag"}
+        needs_verification = action.precise or action.type in {"click", "click_hitbox", "click_in_bounds", "drag"}
         cursor_xy: tuple[int, int] | None = None
         if needs_verification:
             if action.type == "click_in_bounds":
@@ -399,11 +429,20 @@ class BleHidInputController:
             cursor_xy = self.wait_for_cursor(target_xy)
             previous_error_px: float = MAX_CURSOR_CORRECTION_PX + 1
             iters_used = 0
+
+            def _is_accepted(pos: tuple[int, int] | None) -> bool:
+                if pos is None:
+                    return False
+                if hitbox_bounds is not None:
+                    bx1, by1, bx2, by2 = hitbox_bounds
+                    return bx1 <= pos[0] < bx2 and by1 <= pos[1] < by2
+                return self.landing_error(action, pos, target_xy) <= tolerance_px
+
             for idx in range(max_iters):
-                if cursor_xy is None:
+                if cursor_xy is None or _is_accepted(cursor_xy):
                     break
                 error_px = self.landing_error(action, cursor_xy, target_xy)
-                if error_px <= tolerance_px or error_px >= previous_error_px:
+                if error_px >= previous_error_px:
                     break
                 adjusted_xy = self.correct_point(command_xy, target_xy, cursor_xy)
                 if adjusted_xy == command_xy:
@@ -414,9 +453,9 @@ class BleHidInputController:
                 cursor_xy = self.wait_for_cursor(target_xy)
                 previous_error_px = error_px
                 iters_used = idx + 1
-            if cursor_xy is None or self.landing_error(action, cursor_xy, target_xy) > tolerance_px:
+            if not _is_accepted(cursor_xy):
                 left_px, top_px = self.roi[:2] if slot_id and self.roi else (0, 0)
-                if action.type == "click_in_bounds":
+                if action.type in {"click_hitbox", "click_in_bounds"} or hitbox_bounds is not None:
                     failed_servo = [
                         {
                             "converged": False,
@@ -426,6 +465,7 @@ class BleHidInputController:
                                 if cursor_xy is not None
                                 else None
                             ),
+                            **({"hitbox": list(action.hitbox)} if getattr(action, "hitbox", None) is not None else {}),
                         }
                     ]
                     raise CursorOutsideBounds("cursor_outside_click_area", servo=failed_servo)
@@ -456,7 +496,7 @@ class BleHidInputController:
                 )
         else:
             return None
-        if action.type in {"click", "click_in_bounds", "drag"}:
+        if action.type in {"click", "click_hitbox", "click_in_bounds", "drag"}:
             self.check_host(dongle, require_encryption=False)
             if action.type == "drag":
                 end_xy = self.target_xy(action, slot_id, endpoint=True)

@@ -52,7 +52,14 @@ def list_dshow_video_devices(ffmpeg_path: Path) -> list[tuple[str, str]]:
 class HdmiVideoCapture:
     """Manage a single FFmpeg DirectShow NV12 capture subprocess with capacity-1 latest frame buffering."""
 
-    def __init__(self, ffmpeg: Path, device: str, width: int, height: int, fps: int) -> None:
+    def __init__(
+        self,
+        ffmpeg: Path | str,
+        device: str,
+        width: int = 1920,
+        height: int = 1080,
+        fps: int = 60,
+    ) -> None:
         if min(width, height, fps) <= 0 or width % 2 or height % 2:
             raise ValueError("NV12 requires positive even dimensions and positive FPS")
         self.width = width
@@ -101,18 +108,40 @@ class HdmiVideoCapture:
         self._reader = threading.Thread(target=self._run, name="hdmi-video-reader", daemon=True)
         self._watchdog = threading.Thread(target=self._watch, name="hdmi-video-watchdog", daemon=True)
 
+    def start(self, *, first_frame_timeout: float = 5.0) -> HdmiVideoCapture:
+        if not self._reader.is_alive():
+            self._reader.start()
+        if not self._watchdog.is_alive():
+            self._watchdog.start()
+        if first_frame_timeout > 0 and self.get_frame(timeout=first_frame_timeout) is None:
+            last_err = self.errors[-1] if self.errors else "Timed out waiting for first HDMI video frame"
+            self.close()
+            raise RuntimeError(last_err)
+        return self
+
+    def close(self) -> None:
+        self._stopped.set()
+        with self._condition:
+            self._kill()
+            self._condition.notify_all()
+        if self._reader.is_alive():
+            self._reader.join(timeout=5)
+        if self._watchdog.is_alive():
+            self._watchdog.join(timeout=1)
+
+    def diagnostics(self) -> dict[str, str | int]:
+        return {
+            "sequence": self._sequence,
+            "last_error": self.errors[-1] if self.errors else "",
+        }
+
     def __enter__(self) -> HdmiVideoCapture:
         self._reader.start()
         self._watchdog.start()
         return self
 
     def __exit__(self, *args: object) -> None:
-        self._stopped.set()
-        with self._condition:
-            self._kill()
-            self._condition.notify_all()
-        self._reader.join(timeout=5)
-        self._watchdog.join(timeout=1)
+        self.close()
 
     def _kill(self) -> None:
         if self._process is not None and self._process.poll() is None:

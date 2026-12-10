@@ -20,7 +20,7 @@
 - **指挥中心（Dashboard / API / 调度）**：[指挥中心局部规则](biz_center/dashboard/AGENTS.md) · [指挥中心控制文档](biz_center/dashboard/DESIGN.md)
 - **操控层（显示采集与远程输入）**：[操控层架构](rdp_center/ARCHITECTURE.md) · [外部采集与键鼠控制文档](capture_center/DESIGN.md)
 - **学习与示教中心（无影宿主机素材录制与输出契约）**：[学习中心局部规则](learning_center/AGENTS.md) · [学习中心控制文档](learning_center/DESIGN.md) · [输出标准](learning_center/OUTPUT_SPEC.md)
-- **AGY 治理配置**：[AGY 治理控制文档](.agents/DESIGN.md) · 模块化规则 `.agents/rules/`（`python`/`frontend`/`config-yaml`/`spec-first`/`campaign-shimen`）· 静态子代理 `.agents/agents/`（`biz-framework-dev`/`campaign-dev`/`shimen-dev`/`biz-ops-dev`/`aux-dev`）· 渐进技能 `.agents/skills/`（含 `subagent-orchestration` 多仓编排、`plan-and-execute`、`code-standards-audit`）· 确定性门禁 `.agents/hooks.json`（`PreToolUse` / `PostToolUse` / `Stop`）与 `.agents/governance_registry.json`（注：根 `CLAUDE.md` 为早期历史归档，以本文件为准）
+- **AGY 治理配置**：[AGY 治理控制文档](.agents/DESIGN.md) · 模块化规则 `.agents/rules/`（`python`/`frontend`/`config-yaml`/`spec-first`/`campaign-shimen`）· 静态子代理 `.agents/agents/`（`biz-framework-dev`/`campaign-dev`/`shimen-dev`/`biz-ops-dev`/`aux-dev`/`map-cell-curator`）· 渐进技能 `.agents/skills/`（含 `subagent-orchestration` 多仓编排、`plan-and-execute`、`code-standards-audit`）· 确定性门禁 `.agents/hooks.json`（`PreToolUse` / `PostToolUse` / `Stop`）与 `.agents/governance_registry.json`（注：根 `CLAUDE.md` 为早期历史归档，以本文件为准）
 
 ## 三、防飘逸五条红线
 

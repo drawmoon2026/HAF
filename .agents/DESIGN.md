@@ -28,7 +28,8 @@ HAF/
     │   ├── campaign-dev.md                # 通用子业务玩法模板（孵化期新玩法兜底）
     │   ├── shimen-dev.md                  # ★ [G6 新增] 师门专职子业务员（solo 20 环；未来抓鬼/山河/铃铛照此复制）
     │   ├── biz-ops-dev.md                 # 指挥中心员（dashboard/api/control/master mount）
-    │   └── aux-dev.md                     # 辅助子仓员（learning_center/rdp_center/map_parser 按需授权）
+    │   ├── aux-dev.md                     # 辅助子仓员（learning_center/rdp_center/map_parser 按需授权）
+    │   └── map-cell-curator.md            # 地图 CELL 探查与核对专员（world_graph map_id 交叉验证与挂载）
     ├── rules/                             # ★ AGY 官方模块化规则（按 trigger 自动注入上下文）
     │   ├── python-standards.md            # trigger: glob (globs: "**/*.py") — 命名/作用域常量/I/O/性能
     │   ├── frontend-standards.md          # trigger: glob (globs: "biz_center/dashboard/*.js, ...")

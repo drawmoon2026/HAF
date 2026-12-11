@@ -634,3 +634,48 @@ def test_click_hitbox_verify_cursor_false_for_input_box(monkeypatch):
     assert wait_calls == []
     assert dongle.moves == [(560 / 1919, 418 / 1079)]
     assert dongle.clicks == [(560 / 1919, 418 / 1079, 90, "left")]
+
+
+def test_send_path_short_direct_micro_and_long_curved(monkeypatch):
+    from capture_center.ble_hid_input import BLE_LONG_PATH_MAX_STEPS, BleHidInputController
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    dongle = Dongle()
+    controller = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (300, 300),
+        lambda _: (300, 300),
+    )
+
+    # 1) Very short move (<= 12px): single direct move, exact landing
+    controller.send_path(dongle, (300, 300), (308, 306))  # dist = 10.0px
+    assert len(dongle.moves) == 1
+    assert dongle.moves[-1] == controller.to_fraction((308, 306))
+
+    # Exact 12px boundary also uses single direct move
+    dongle.moves.clear()
+    controller.send_path(dongle, (300, 300), (312, 300))  # dist = 12.0px
+    assert len(dongle.moves) == 1
+    assert dongle.moves[-1] == controller.to_fraction((312, 300))
+
+    # 2) Short move (12px < dist < 60px): compact 3-point micro-path, exact landing
+    dongle.moves.clear()
+    controller.send_path(dongle, (300, 300), (330, 320))  # dist ≈ 36.1px
+    assert len(dongle.moves) == 3
+    assert dongle.moves[-1] == controller.to_fraction((330, 320))
+
+    # 3) Long move (>= 60px): curved multi-point Bezier path (> 3 moves, capped), exact landing
+    dongle.moves.clear()
+    controller.send_path(dongle, (300, 300), (500, 450))  # dist = 250.0px
+    assert 3 < len(dongle.moves) <= BLE_LONG_PATH_MAX_STEPS
+    assert len(set(dongle.moves)) > 3
+    assert dongle.moves[-1] == controller.to_fraction((500, 450))
+
+    # Very long move stays capped at BLE_LONG_PATH_MAX_STEPS
+    dongle.moves.clear()
+    controller.send_path(dongle, (100, 100), (1500, 900))
+    assert len(dongle.moves) == BLE_LONG_PATH_MAX_STEPS
+    assert dongle.moves[-1] == controller.to_fraction((1500, 900))

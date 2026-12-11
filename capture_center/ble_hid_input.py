@@ -13,6 +13,11 @@ from typing import Any, Callable, Final, Sequence
 from rdp_center.core.motion import MotionEngine
 
 MAX_CURSOR_CORRECTION_PX: Final[int] = 64
+BLE_SHORT_MOVE_DIRECT_PX: Final[float] = 12.0
+BLE_SHORT_MOVE_MICRO_PX: Final[float] = 60.0
+BLE_MICRO_PATH_STEPS: Final[tuple[float, ...]] = (0.4, 0.75, 1.0)
+BLE_MICRO_PATH_DELAY_S: Final[float] = 0.012
+BLE_LONG_PATH_MAX_STEPS: Final[int] = 18
 
 BLE_HID_KEY_ALIASES: Final[dict[str, str]] = {
     "back_space": "backspace",
@@ -726,9 +731,29 @@ class BleHidInputController:
         }
 
     def send_path(self, dongle: Any, start_xy: tuple[int, int], end_xy: tuple[int, int]) -> None:
-        for point in self.motion.build_move_path(start_xy, end_xy):
+        dx = end_xy[0] - start_xy[0]
+        dy = end_xy[1] - start_xy[1]
+        dist = math.hypot(dx, dy)
+        if dist <= BLE_SHORT_MOVE_DIRECT_PX:
+            dongle.move(*self.to_fraction(end_xy))
+            return
+        if dist < BLE_SHORT_MOVE_MICRO_PX:
+            last_idx = len(BLE_MICRO_PATH_STEPS) - 1
+            for idx, t in enumerate(BLE_MICRO_PATH_STEPS):
+                pt_xy = (
+                    end_xy
+                    if idx == last_idx
+                    else (round(start_xy[0] + dx * t), round(start_xy[1] + dy * t))
+                )
+                dongle.move(*self.to_fraction(pt_xy))
+                if idx < last_idx:
+                    time.sleep(BLE_MICRO_PATH_DELAY_S)
+            return
+        steps = min(BLE_LONG_PATH_MAX_STEPS, max(10, int(dist / 22) + 8))
+        for point in self.motion.build_move_path(start_xy, end_xy, steps=steps):
             dongle.move(*self.to_fraction((point["x"], point["y"])))
-            time.sleep(point["delay_ms"] / 1000.0)
+            if point["delay_ms"] > 0:
+                time.sleep(point["delay_ms"] / 1000.0)
 
     def warmup_linear_compensation(self, slot_id: str | None = None) -> dict[str, Any]:
         """Run 3 zero-click verified moves inside the active slot to seed HID linear pre-compensation."""

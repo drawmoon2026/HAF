@@ -26,9 +26,11 @@ def _build_airhand_dongle_class() -> type[Any]:
             )
             super().__init__(**options)
             if self.identity.split()[:2] == ["airhand", "0.1.6"]:
-                # Firmware 0.1.6 drops status replies once request IDs reach three digits.
-                # Keep reuse well outside Airhand's eight-reply result history.
-                self._ids = cycle(range(3, 100))
+                # Firmware 0.1.6 has a fixed-width status reply buffer: once uptime_s
+                # reaches 6 digits (>= 100,000s / ~27.7h), even 2-digit request IDs (>=10)
+                # overflow and get dropped. Cycle through all 9 single-digit IDs (9 > 8
+                # reply history) starting at 3 after init's version(1)/mode(2).
+                self._ids = cycle((3, 4, 5, 6, 7, 8, 9, 1, 2))
 
         def _send(self, words: list[str]) -> int:
             started = time.monotonic()
@@ -85,7 +87,7 @@ class BleDongleSession:
                 self._dongle = factory(serial=self.serial_number)
             yield self._dongle
         except DongleLost as error:
-            self._dongle = None
+            self.close()
             raise BleHidUnavailable(str(error)) from error
         except AirhandError as error:
             raise BleHidUnavailable(str(error)) from error

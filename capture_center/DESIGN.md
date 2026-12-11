@@ -153,3 +153,13 @@
 - **F5（HID 线性预补偿持久化与标定后自动热身 · L2 `Active / 已落地`）**：
   - `BleHidInputController` 支持将已学习的 `_hid_cal_samples` 按 `host_address` 持久化到运行态 JSON 缓存（重启 `:8800` 自动加载，无需冷启动），并提供无点击 3 点 `warmup_linear_compensation(slot_id)` 方法在 `:8800` `calibrate` 完成后按需热身。
   - **验收映射**：`capture_center/tests/test_input.py` 新增线性预补偿拟合、持久化重载与无点击热身单测。
+
+## 12. 原子化框内免移直点（`prefer_inplace`）与输入框无箭头直点（L2 `Active / 已落地` · 2026-12-11）
+
+- **状态**：`Active / 已落地`
+- **`click_hitbox(..., prefer_inplace=True)` 原子化语义**：
+  - 当 `action.type == "click_hitbox"` 且 `prefer_inplace=True` 时，先检测当前可信光标是否已落于目标 HitBox 矩形内：若已在框内则原地 `dongle.hold` 直点（零额外移鼠），若不在框内则无缝退化为正常 `move_pointer` + 框内闭环验收点击，**不再向外抛 `cursor_not_inside` 伪失败**。
+- **输入框 / `mouse_down` 原生支持**：
+  - 完整实现 `mouse_down` / `mouse_up`（沿用 `_last_command_xy` 发送 `dongle.hold`）；
+  - 当 `click_hitbox` 携带 `verify_cursor=False`（仅用于文本输入框等光标会变为青色 I 形且上层以数值变化做因果核验的场景）时，按 F5 线性预补偿直达框心点击，不因青色 I 形光标报 `cursor_not_found`。
+- **验收映射**：`capture_center/tests/test_input.py` 新增 `test_click_hitbox_prefer_inplace_atomic`、`test_mouse_down_uses_last_command_xy`、`test_click_hitbox_verify_cursor_false_for_input_box`。

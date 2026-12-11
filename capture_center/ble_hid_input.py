@@ -103,6 +103,7 @@ class BleHidInputController:
             Path(calibration_cache_path) if calibration_cache_path is not None else None
         )
         self._hid_cal_samples: list[tuple[tuple[int, int], tuple[int, int]]] = []
+        self._last_command_xy: tuple[int, int] | None = None
         self._load_hid_samples()
         self.last_health: dict[str, Any] = {
             "connected": False,
@@ -331,15 +332,30 @@ class BleHidInputController:
                     (left_px, top_px, right_px, bottom_px),
                     previous_move_xy,
                 )
+                hold_xy = previous_move_xy or self._predict_command_xy(cursor_xy)
             else:
-                cursor_xy = self.find_cursor()
-                if cursor_xy is None:
-                    raise BleHidUnavailable(
-                        "No trustworthy cursor position in HDMI frame",
-                        reason="cursor_not_found",
-                    )
-            hold_xy = previous_move_xy or self._predict_command_xy(cursor_xy)
+                hold_xy = previous_move_xy or self._last_command_xy
+                if hold_xy is None:
+                    cursor_xy = self.find_cursor()
+                    if cursor_xy is None:
+                        raise BleHidUnavailable(
+                            "No trustworthy cursor position in HDMI frame",
+                            reason="cursor_not_found",
+                        )
+                    hold_xy = self._predict_command_xy(cursor_xy)
             dongle.hold(*self.to_fraction(hold_xy), round(action.hold_ms), button=action.button)
+            return None
+        if action.type == "mouse_down":
+            hold_xy = previous_move_xy or self._last_command_xy
+            if hold_xy is None:
+                cursor_xy = self.find_cursor()
+                if cursor_xy is not None:
+                    hold_xy = self._predict_command_xy(cursor_xy)
+            if hold_xy is not None:
+                hold_ms = max(60, round(float(action.wait_ms or action.hold_ms or 110)))
+                dongle.hold(*self.to_fraction(hold_xy), hold_ms, button=action.button)
+            return None
+        if action.type == "mouse_up":
             return None
         if action.type in {"move", "hover", "click", "click_hitbox", "click_in_bounds", "drag"}:
             return self.move_pointer(dongle, action, slot_id)
@@ -548,16 +564,42 @@ class BleHidInputController:
 
     def move_pointer(self, dongle: Any, action: Any, slot_id: str | None) -> dict[str, Any] | None:
         hitbox_bounds = self._resolve_hitbox_desktop(action, slot_id)
+        prefetched_cursor = False
+        start_xy: tuple[int, int] | None = None
+        if action.type == "click_hitbox" and getattr(action, "prefer_inplace", False) and hitbox_bounds is not None:
+            start_xy = self.find_cursor()
+            prefetched_cursor = True
+            if (
+                start_xy is not None
+                and hitbox_bounds[0] <= start_xy[0] < hitbox_bounds[2]
+                and hitbox_bounds[1] <= start_xy[1] < hitbox_bounds[3]
+            ):
+                hold_xy = self._predict_command_xy(start_xy)
+                self._last_command_xy = hold_xy
+                if action.double:
+                    dongle.tap(*self.to_fraction(hold_xy), button=action.button, count=2)
+                else:
+                    dongle.hold(*self.to_fraction(hold_xy), round(action.hold_ms), button=action.button)
+                left_px, top_px = self.roi[:2] if slot_id and self.roi else (0, 0)
+                return {
+                    "converged": True,
+                    "inplace": True,
+                    "final_cmd_xy": [hold_xy[0] - left_px, hold_xy[1] - top_px],
+                    "final_cursor_xy": [start_xy[0] - left_px, start_xy[1] - top_px],
+                }
         if hitbox_bounds is not None and (action.x is None or action.y is None):
             target_xy = ((hitbox_bounds[0] + hitbox_bounds[2]) // 2, (hitbox_bounds[1] + hitbox_bounds[3]) // 2)
         else:
             target_xy = self.target_xy(action, slot_id)
         command_xy = self._predict_command_xy(target_xy)
-        start_xy = self.find_cursor()
+        verify_cursor = bool(getattr(action, "verify_cursor", True))
+        if not prefetched_cursor:
+            start_xy = self.find_cursor()
         if start_xy is None:
             # 蓝牙指针为绝对坐标：若本会话从未观测到光标则严禁盲移；
             # 若已建立有效光标样本，仅偶发停在商会蓝色选中行短暂隐身，则直接绝对跳到目标再做落点视觉核验。
-            if not self._hid_cal_samples:
+            # 若 click_hitbox 显式声明 verify_cursor=False（文本输入框青色 I-beam 场景），亦允许直达框心点击。
+            if not self._hid_cal_samples and not (action.type == "click_hitbox" and not verify_cursor):
                 raise BleHidUnavailable(
                     "No trustworthy cursor position in HDMI frame",
                     reason="cursor_not_found",
@@ -566,6 +608,20 @@ class BleHidInputController:
         else:
             start_cmd_xy = self._predict_command_xy(start_xy)
             self.send_path(dongle, start_cmd_xy, command_xy)
+        self._last_command_xy = command_xy
+        if action.type == "click_hitbox" and not verify_cursor:
+            self.check_host(dongle, require_encryption=False)
+            if action.double:
+                dongle.tap(*self.to_fraction(command_xy), button=action.button, count=2)
+            else:
+                dongle.hold(*self.to_fraction(command_xy), round(action.hold_ms), button=action.button)
+            left_px, top_px = self.roi[:2] if slot_id and self.roi else (0, 0)
+            return {
+                "converged": True,
+                "verify_cursor": False,
+                "final_cmd_xy": [command_xy[0] - left_px, command_xy[1] - top_px],
+                "final_cursor_xy": None,
+            }
         if action.type == "hover":
             time.sleep(action.hold_ms / 1000.0)
         needs_verification = action.precise or action.type in {"click", "click_hitbox", "click_in_bounds", "drag"}
@@ -603,6 +659,7 @@ class BleHidInputController:
                 prev_command_xy = command_xy
                 command_xy = adjusted_xy
                 self.send_path(dongle, prev_command_xy, command_xy)
+                self._last_command_xy = command_xy
                 cursor_xy = self.wait_for_cursor(target_xy)
                 previous_error_px = error_px
                 iters_used = idx + 1

@@ -473,3 +473,164 @@ def test_warmup_linear_compensation_zero_click_populates_samples(tmp_path, monke
     disconnected_res = controller.warmup_linear_compensation("pc04-main")
     assert disconnected_res["ok"] is False
     assert disconnected_res["samples"] == 3
+
+
+def test_click_hitbox_prefer_inplace_atomic(monkeypatch):
+    from capture_center.ble_hid_input import BleHidInputController
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+
+    # 1) Cursor already inside HitBox [400, 300, 120, 36] (desktop [500, 400, 620, 436)) -> zero move + hold
+    dongle_in = Dongle()
+    wait_calls = []
+    c_inside = BleHidInputController(
+        lambda: nullcontext(dongle_in),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (540, 415),  # slot (440, 315) inside [400, 300, 120, 36]
+        lambda target: wait_calls.append(target) or (540, 415),
+    )
+    res_in = c_inside.execute(
+        ActionBatchReq(
+            slot_id="pc04-main",
+            actions=[
+                {
+                    "type": "click_hitbox",
+                    "x": 460,
+                    "y": 318,
+                    "hitbox": [400, 300, 120, 36],
+                    "prefer_inplace": True,
+                    "hold_ms": 110,
+                }
+            ],
+        )
+    )
+    assert res_in["ok"] is True
+    assert res_in["executed"] == 1
+    assert res_in["servo"][0]["converged"] is True
+    assert res_in["servo"][0]["inplace"] is True
+    assert res_in["servo"][0]["final_cursor_xy"] == [440, 315]
+    assert dongle_in.moves == []
+    assert wait_calls == []
+    assert dongle_in.clicks == [(540 / 1919, 415 / 1079, 110, "left")]
+
+    # 2) Cursor outside HitBox -> seamlessly falls through to move + verify + hold, never returns cursor_not_inside
+    dongle_out = Dongle()
+    c_outside = BleHidInputController(
+        lambda: nullcontext(dongle_out),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: (200, 200),  # slot (100, 100) outside HitBox
+        lambda _: (560, 420),  # lands inside desktop [500, 400, 620, 436)
+    )
+    res_out = c_outside.execute(
+        ActionBatchReq(
+            slot_id="pc04-main",
+            actions=[
+                {
+                    "type": "click_hitbox",
+                    "x": 460,
+                    "y": 318,
+                    "hitbox": [400, 300, 120, 36],
+                    "prefer_inplace": True,
+                    "hold_ms": 110,
+                }
+            ],
+        )
+    )
+    assert res_out["ok"] is True
+    assert res_out.get("reason") != "cursor_not_inside"
+    assert res_out["servo"][0]["converged"] is True
+    assert len(dongle_out.moves) > 0
+    assert len(dongle_out.clicks) == 1
+
+
+def test_mouse_down_uses_last_command_xy(monkeypatch):
+    from capture_center.ble_hid_input import BleHidInputController
+    from rdp_center.core.models import BatchActionItem
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    dongle = Dongle()
+    cursor_visible = {"pos": (200, 200)}
+    controller = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: cursor_visible["pos"],
+        lambda _: (560, 418),
+    )
+
+    # First move sets _last_command_xy = (560, 418)
+    res_move = controller.execute(
+        ActionBatchReq(slot_id="pc04-main", actions=[{"type": "move", "x": 460, "y": 318}])
+    )
+    assert res_move["ok"] is True
+    assert controller._last_command_xy == (560, 418)
+
+    # Now cursor disappears (e.g. cyan I-beam or blue row); paired mouse_down + mouse_up still uses _last_command_xy
+    cursor_visible["pos"] = None
+    dongle.moves.clear()
+    res_pair = controller.execute(
+        ActionBatchReq(
+            slot_id="pc04-main",
+            actions=[
+                {"type": "mouse_down", "button": "left", "wait_ms": 120},
+                {"type": "mouse_up", "button": "left"},
+            ],
+        )
+    )
+    assert res_pair == {"ok": True, "executed": 2}
+    assert dongle.moves == []
+    assert dongle.clicks == [(560 / 1919, 418 / 1079, 120, "left")]
+
+    # Direct execute_action("mouse_down") also uses _last_command_xy
+    dongle.clicks.clear()
+    controller.execute_action(
+        dongle,
+        BatchActionItem(type="mouse_down", button="right", wait_ms=95),
+        "pc04-main",
+    )
+    assert dongle.clicks == [(560 / 1919, 418 / 1079, 95, "right")]
+
+
+def test_click_hitbox_verify_cursor_false_for_input_box(monkeypatch):
+    from capture_center.ble_hid_input import BleHidInputController
+
+    monkeypatch.setattr("capture_center.ble_hid_input.time.sleep", lambda _: None)
+    dongle = Dongle()
+    wait_calls = []
+    controller = BleHidInputController(
+        lambda: nullcontext(dongle),
+        "target",
+        (1920, 1080),
+        (100, 100, 1024, 768),
+        lambda: None,  # cyan I-beam: arrow matcher returns None
+        lambda target: wait_calls.append(target) or None,
+    )
+    res = controller.execute(
+        ActionBatchReq(
+            slot_id="pc04-main",
+            actions=[
+                {
+                    "type": "click_hitbox",
+                    "x": 460,
+                    "y": 318,
+                    "hitbox": [400, 300, 120, 36],
+                    "verify_cursor": False,
+                    "hold_ms": 90,
+                }
+            ],
+        )
+    )
+    assert res["ok"] is True
+    assert res["executed"] == 1
+    assert res["servo"][0]["converged"] is True
+    assert res["servo"][0]["verify_cursor"] is False
+    assert res["servo"][0]["final_cmd_xy"] == [460, 318]
+    assert controller._last_command_xy == (560, 418)
+    assert wait_calls == []
+    assert dongle.moves == [(560 / 1919, 418 / 1079)]
+    assert dongle.clicks == [(560 / 1919, 418 / 1079, 90, "left")]

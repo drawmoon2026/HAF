@@ -16,18 +16,22 @@ HAF_Colab/                                   # 本地镜像 <-> Google Drive: My
 │   ├── shimen_v1/                           # 师门冻结轨迹数据集（train/val/test.jsonl）
 │   ├── distillation/                        # 待大模型蒸馏/补全决策链路的疑难日志样本
 │   ├── sessions_review/                     # learning_center 导出的 review_queue + keyframes
-│   └── yolo_frames/                         # 动态目标 1024×768 关键帧训练集
+│   ├── yolo_frames/                         # 动态目标 1024×768 关键帧训练集
+│   └── closed_set_ocr/                      # 闭集名称识别切片集（scenes 已导出 817 帧 + scenes_dataset.zip）
 ├── scripts/                                 # 【远程脚本】供 `colab run` / `colab exec` 直接跑的脚本位
+│   ├── export_closed_set_dataset.py         # 只读消费 runs/batches + config/lexicon/ 导出闭集切片与 manifest
 │   ├── 01_vlm_enrich_review/                # 离线 VLM 清洗 learning_center review_queue
 │   ├── 02_distill_teacher/                  # 大模型（7B~32B）蒸馏决策链路与软标签
 │   ├── 03_train_decider_2b_lora/            # Mapika/decider-2b LoRA 微调 + 校准 + GGUF 导出
-│   └── 04_train_yolo_dynamic/               # 动态目标小 YOLO 训练 + ONNX 导出
+│   ├── 04_train_yolo_dynamic/               # 动态目标小 YOLO 训练 + ONNX 导出
+│   └── 05_train_closed_set_ocr/             # 地图/物品/召唤兽闭集轻量 ONNX 训练 + 12px 点阵合成增强 + 本地验收晋升
 ├── notebooks/                               # 【交互调试】浏览器打开 Colab 时使用的 .ipynb
 ├── artifacts/                               # 【候选产物】从 Colab 下载回本地待验收的产物
 │   ├── decider_2b/                          # 候选 GGUF、LoRA 权重、decider_config.json、预评测报告
 │   ├── distilled_data/                      # 大模型蒸馏产出的候选标注/软标签
 │   ├── yolo/                                # 候选 ONNX / pt 权重
-│   └── vlm_reviews/                         # VLM 补全后的 review_queue JSON 报告
+│   ├── vlm_reviews/                         # VLM 补全后的 review_queue JSON 报告
+│   └── closed_set_ocr/                      # 候选闭集 ONNX（scenes/items/pets：model.onnx + labels/preprocess/manifest）
 └── logs/                                    # 远程执行日志与算力记录
 ```
 
@@ -79,3 +83,36 @@ colab stop --all
 当前本机未检测到已挂载的 Google Drive 盘符（如 `G:\My Drive`），后续可二选一：
 - **方式 A（推荐，适合大数据集持久化）**：安装 Google Drive 桌面端或 `rclone`，将本目录 `D:\project\HAF\HAF_Colab` 同步到云端 `My Drive/HAF_Colab`，远程用 `colab drivemount` 直接读写 `/content/drive/MyDrive/HAF_Colab`。
 - **方式 B（零额外安装，立即可用）**：直接用 `colab upload` / `colab download` 或 `colab run` 传输中小体积文件（如几十 MB 的 jsonl 和导出后的 1.27GB GGUF）。
+
+---
+
+## 5. 管线 05：闭集名称识别（`05_train_closed_set_ocr` · `Active / scenes 试点就绪`）
+
+> 对应控制契约见 `biz_center/config/DESIGN.md §9`。
+
+### 5.1 目标与试点优先级
+优先攻克游戏内**范围严格封闭、不可能出现集合外名字**的 3 类名称识别，替代高延迟/易抖动的通用 `det+rec` OCR，消除“OCR 慢导致帧与逻辑跳转冲突”：
+1. **第一批试点 — `scenes`（左上角地图名）**：固定 ROI + 12px 等宽点阵字，结合 `biz_center/config/lexicon/scenes.yaml` 与字宽掩码，彻底消灭 `方寸对出`、`方对出`、`长城` 等乱码触发的假切图中断；
+2. **第二批 — `items`（物品名）**：结合 `biz_center/config/lexicon/items.yaml`，覆盖货架/商会/追踪栏物品切片；
+3. **第三批 — `pets`（召唤兽名）**：结合 `biz_center/config/lexicon/pets.yaml`，覆盖商会宠柜/追踪栏宠名切片（消除 `小龙女 -> 尘龙女` 等误识）。
+
+### 5.2 数据导出与防泄漏铁律（`export_closed_set_dataset.py`）
+1. **严格只读消费**：仅扫描 `biz_center/runs/batches/*/` 下的 `audit/actions.jsonl`、`audit/raw/*.jpg`、`snapshots/*.png` 与 `biz_center/config/lexicon/<domain>.yaml`；
+2. **整批隔离防泄漏**：`train / val / test` 必须严格按 **`batch_id` 整批切分**（`batch_overlap_check == 0`），严禁按行号/单帧随机切分；
+3. **自包含打包**：裁剪后的切片图直接落盘至 `datasets/closed_set_ocr/<domain>/` 并支持打包为单 `.zip` 上传 Colab（避免相对路径在远程失效与大量小文件慢传）；
+4. **冷门类别合成增强**：对实机样本不足的闭集词条，在 Colab 训练期叠加 12px 点阵字 + 随机游戏背景 + HDMI 4:2:0 色度压缩/亮度抖动合成样本，确保名单全覆盖；
+5. **中文名字数对齐**：训练与评估同步记录 `char_len` 与有效墨迹宽度，与线上字宽掩码保持一致。
+
+### 5.3 本地验收门禁与晋升入库
+Colab 产出的候选包下载至 `HAF_Colab/artifacts/closed_set_ocr/<domain>/`（含 `model.onnx`、`labels.json`、`preprocess.json`、`manifest.json`），必须通过本地验收后才可复制到 `biz_center/config/models/<domain>/`：
+- `labels.json` 100% 为 `biz_center/config/lexicon/<domain>.yaml` 子集且 `lexicon_sha256` 一致；
+- 独立 batch 冻结测试集 Top-1 准确率达标，且达到置信度门槛后的**高置信误判率 = 0**；
+- 本机 CPU（`onnxruntime`）单次推理延迟 **< 5 ms**，且通过 `biz_center/tests/test_offline_resources.py` 与 `test_closed_set_lexicon.py`。
+
+---
+
+## 6. 已有管线审计整改备忘（2026-12-12）
+在启动全量训练前，既有管线存在以下已知缺口需同步修复：
+1. `export_shimen_dataset.py`（`shimen_v1`）：`state` 文本直接包含规则结论 `msg` 导致 LoRA 评测存在标签泄漏（100% 虚高），且 `DECIDER_OPTIONS` 中“采购或给予任务物品”缺失样本映射；
+2. `export_training_dataset.py`：当前按 `batch:line_no` 切分存在同批次帧泄漏，且未将引用的原图自包含打包；
+3. `03_train_decider_2b_lora/train_lora_smoke.py`：需补齐温度校准（`decider.calibrate`）、KL 防遗忘回放与 `Q4_K_M` 导出，并补充最新 `runs/batches` 批次数据。

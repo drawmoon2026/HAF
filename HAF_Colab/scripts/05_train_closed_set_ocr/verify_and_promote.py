@@ -18,6 +18,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
@@ -25,6 +26,16 @@ if str(REPO_ROOT) not in sys.path:
 
 from biz_center.perception.closed_set_recognizer import ClosedSetRecognizer
 from biz_center.perception.lexicon_registry import LexiconRegistry, UNKNOWN_LABEL
+
+
+def _load_task_allowed_classes(domain: str) -> list[str] | None:
+    rois_yaml = REPO_ROOT / "biz_center" / "config" / "w3_monitor_rois.yaml"
+    if not rois_yaml.is_file():
+        return None
+    cfg = yaml.safe_load(rois_yaml.read_text(encoding="utf-8")) or {}
+    tspec = (cfg.get("tasks") or {}).get(domain) or {}
+    classes = tspec.get("classes")
+    return [str(c) for c in classes] if isinstance(classes, list) else None
 
 
 def verify_artifact(
@@ -37,7 +48,13 @@ def verify_artifact(
     max_false_accept: float = 0.0,
 ) -> dict:
     registry = LexiconRegistry()
-    rec = ClosedSetRecognizer(domain, models_dir=artifact_dir.parent, lexicon=registry)
+    allowed_classes = _load_task_allowed_classes(domain)
+    rec = ClosedSetRecognizer(
+        domain,
+        models_dir=artifact_dir.parent,
+        lexicon=registry,
+        allowed_classes=allowed_classes,
+    )
     if not rec.ready:
         raise SystemExit(f"[FAIL] ClosedSetRecognizer failed to load artifact: {rec.load_error}")
 
@@ -101,31 +118,42 @@ def verify_artifact(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Verify local ONNX closed-set artifact and optionally promote")
-    parser.add_argument("--domain", choices=["scenes", "items", "pets"], default="scenes")
+    parser = argparse.ArgumentParser(description="Verify local ONNX closed-set/W3 artifacts and optionally promote")
+    parser.add_argument("--domain", type=str, default="scenes", help="Single task name (ignored if --tasks is set)")
+    parser.add_argument("--tasks", type=str, default="", help="Comma-separated tasks for batch verify/promote")
+    parser.add_argument("--artifacts-root", type=Path, default=None)
     parser.add_argument("--artifact-dir", type=Path, default=None)
     parser.add_argument("--dataset-dir", type=Path, default=None)
     parser.add_argument("--max-latency-ms", type=float, default=5.0)
-    parser.add_argument("--promote", action="store_true", help="Copy verified artifact into biz_center/config/models/")
+    parser.add_argument("--promote", action="store_true", help="Copy verified artifact(s) into biz_center/config/models/")
     args = parser.parse_args()
 
-    artifact_dir = args.artifact_dir or (REPO_ROOT / "HAF_Colab" / "artifacts" / "closed_set_ocr" / args.domain)
-    dataset_dir = args.dataset_dir or (REPO_ROOT / "HAF_Colab" / "datasets" / "closed_set_ocr" / args.domain)
+    task_list = [t.strip() for t in args.tasks.split(",") if t.strip()] or [args.domain]
+    artifacts_root = args.artifacts_root or (REPO_ROOT / "HAF_Colab" / "artifacts" / "closed_set_ocr")
 
-    report = verify_artifact(
-        args.domain,
-        artifact_dir,
-        dataset_dir=dataset_dir,
-        max_latency_ms=args.max_latency_ms,
-    )
-    print(json.dumps(report, indent=2, ensure_ascii=False))
+    reports = []
+    for dom in task_list:
+        artifact_dir = (
+            args.artifact_dir
+            if (args.artifact_dir is not None and len(task_list) == 1)
+            else (artifacts_root / dom)
+        )
+        dataset_dir = args.dataset_dir or (REPO_ROOT / "HAF_Colab" / "datasets" / "closed_set_ocr" / dom)
+        report = verify_artifact(
+            dom,
+            artifact_dir,
+            dataset_dir=dataset_dir,
+            max_latency_ms=args.max_latency_ms,
+        )
+        reports.append(report)
+        if args.promote:
+            dest = REPO_ROOT / "biz_center" / "config" / "models" / dom
+            if dest.exists():
+                shutil.rmtree(dest)
+            shutil.copytree(artifact_dir, dest)
+            print(f"[PROMOTED] {artifact_dir} -> {dest}")
 
-    if args.promote:
-        dest = REPO_ROOT / "biz_center" / "config" / "models" / args.domain
-        if dest.exists():
-            shutil.rmtree(dest)
-        shutil.copytree(artifact_dir, dest)
-        print(f"[PROMOTED] {artifact_dir} -> {dest}")
+    print(json.dumps(reports[0] if len(reports) == 1 else reports, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":

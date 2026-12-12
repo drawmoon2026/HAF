@@ -17,21 +17,23 @@ HAF_Colab/                                   # 本地镜像 <-> Google Drive: My
 │   ├── distillation/                        # 待大模型蒸馏/补全决策链路的疑难日志样本
 │   ├── sessions_review/                     # learning_center 导出的 review_queue + keyframes
 │   ├── yolo_frames/                         # 动态目标 1024×768 关键帧训练集
-│   └── closed_set_ocr/                      # 闭集名称识别切片集（scenes 已导出 817 帧 + scenes_dataset.zip）
+│   ├── closed_set_ocr/                      # 闭集名称识别切片集（scenes 已导出 817 帧 + scenes_dataset.zip）
+│   └── w3_monitor_pack/                     # [Planned] W3 监控统一多区域数据包（一份数据 -> R1~R5 多结果集，由 w3_monitor_rois.yaml 驱动）
 ├── scripts/                                 # 【远程脚本】供 `colab run` / `colab exec` 直接跑的脚本位
 │   ├── export_closed_set_dataset.py         # 只读消费 runs/batches + config/lexicon/ 导出闭集切片与 manifest
+│   ├── export_w3_monitor_pack.py            # [Planned] 配置驱动的一次解码多区域打包器（生成 w3_monitor_pack.zip）
 │   ├── 01_vlm_enrich_review/                # 离线 VLM 清洗 learning_center review_queue
 │   ├── 02_distill_teacher/                  # 大模型（7B~32B）蒸馏决策链路与软标签
 │   ├── 03_train_decider_2b_lora/            # Mapika/decider-2b LoRA 微调 + 校准 + GGUF 导出
 │   ├── 04_train_yolo_dynamic/               # 动态目标小 YOLO 训练 + ONNX 导出
-│   └── 05_train_closed_set_ocr/             # 地图/物品/召唤兽闭集轻量 ONNX 训练 + 12px 点阵合成增强 + 本地验收晋升
+│   └── 05_train_closed_set_ocr/             # 地图/物品/召唤兽闭集 & W3 多头轻量 ONNX 训练 + 本地验收晋升
 ├── notebooks/                               # 【交互调试】浏览器打开 Colab 时使用的 .ipynb
 ├── artifacts/                               # 【候选产物】从 Colab 下载回本地待验收的产物
 │   ├── decider_2b/                          # 候选 GGUF、LoRA 权重、decider_config.json、预评测报告
 │   ├── distilled_data/                      # 大模型蒸馏产出的候选标注/软标签
 │   ├── yolo/                                # 候选 ONNX / pt 权重
 │   ├── vlm_reviews/                         # VLM 补全后的 review_queue JSON 报告
-│   └── closed_set_ocr/                      # 候选闭集 ONNX（scenes/items/pets：model.onnx + labels/preprocess/manifest）
+│   └── closed_set_ocr/                      # 候选闭集/W3 ONNX（scenes/battle_state/tracker_state/ui_mode/items/pets）
 └── logs/                                    # 远程执行日志与算力记录
 ```
 
@@ -108,6 +110,11 @@ Colab 产出的候选包下载至 `HAF_Colab/artifacts/closed_set_ocr/<domain>/`
 - `labels.json` 100% 为 `biz_center/config/lexicon/<domain>.yaml` 子集且 `lexicon_sha256` 一致；
 - 独立 batch 冻结测试集 Top-1 准确率达标，且达到置信度门槛后的**高置信误判率 = 0**；
 - 本机 CPU（`onnxruntime`）单次推理延迟 **< 5 ms**，且通过 `biz_center/tests/test_offline_resources.py` 与 `test_closed_set_lexicon.py`。
+
+### 5.4 一份数据、一次上传、多头产出（`w3_monitor_pack` 可配置闭环 · `Planned / 待实施`）
+- **配置驱动**：所有固定区域（`R1_coord_bar`、`R2_quest_tracker`、`R4_ui_mode`、`R5_battle_markers` 倒计时+战场中心圆圈）统一声明于 `biz_center/config/w3_monitor_rois.yaml`（契约见 `biz_center/config/DESIGN.md §10`）。
+- **一次导出上传**：`export_w3_monitor_pack.py` 一次解码实机原图，按 `batch_id` 统一隔离切分，同时生成多任务索引与切片并打包为单一 `w3_monitor_pack.zip`。
+- **多头产出**：Colab 统一入口 `05_train_closed_set_ocr/train_w3_pack.py --tasks scenes,battle_state,tracker_state,ui_mode` 消费同一份 zip，按配置逐一训出多个轻量 ONNX 结果集并回传 `artifacts/closed_set_ocr/<task>/`，经 `verify_and_promote.py` 本地验收后批量晋升至 `biz_center/config/models/` 作为监控 `W3` 高权重根基。
 
 ---
 
